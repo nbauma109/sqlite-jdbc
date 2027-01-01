@@ -159,7 +159,7 @@ final class OracleSyntax {
         for (int i = 0; i < c.size(); i++) {
             String w = up(c, i);
             if (alter && w.equals("MODIFY")) {
-                throw OracleMode.unsupported("ALTER TABLE MODIFY, recreate the table instead");
+                throw OracleMode.unsupported("this ALTER TABLE MODIFY statement");
             }
             if (w.equals("ENABLE") || w.equals("DISABLE")) {
                 boolean off = w.equals("DISABLE"); // ENABLE NOVALIDATE still checks new rows

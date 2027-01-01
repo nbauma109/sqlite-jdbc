@@ -13,7 +13,8 @@ import java.util.regex.Pattern;
 
 /**
  * MERGE is run as up to three statements inside a savepoint: a check for ambiguous matches, an
- * UPDATE of the matched rows and an INSERT of the others.
+ * UPDATE of the matched rows and an INSERT of the others. Rows to delete are remembered before the
+ * changes and deleted after the INSERT, which must still see them as matched.
  */
 final class OracleMerge {
 
@@ -21,8 +22,12 @@ final class OracleMerge {
 
     private final String correlatedCheck; // for targets without a rowid
 
+    private static final String ROWS = "temp.ora_merge_rows";
+    static final String CREATE_ROWS = "CREATE TEMP TABLE IF NOT EXISTS ora_merge_rows(r INTEGER)";
+
     final String check;
     final List<String> changes = new ArrayList<>();
+    final List<Boolean> counted = new ArrayList<>(); // whether a change adds to the update count
 
     static boolean isMerge(String sql) {
         List<String> c = words(sql);
@@ -61,29 +66,55 @@ final class OracleMerge {
         String condition = join(c, open, close + 1);
 
         String update = null, insert = null;
-        String first = null;
+        String matched = null; // the condition on the rows to remember for the deletion
+        String deletion = null;
+        boolean deleteOnly = false, hasMatched = false;
         for (int w = close + 1; w < c.size(); ) {
             int next = nextWhen(c, w + 1);
             if (is(c, w, "WHEN") && is(c, w + 1, "MATCHED") && is(c, w + 2, "THEN")) {
-                if (!is(c, w + 3, "UPDATE") || !is(c, w + 4, "SET")) throw fail();
-                if (top(c, w + 5, next, "DELETE") >= 0) {
-                    throw OracleMode.unsupported("DELETE in MERGE");
+                if (hasMatched) throw OracleMode.unsupported("two WHEN MATCHED branches");
+                hasMatched = true;
+                if (is(c, w + 3, "DELETE")) {
+                    deleteOnly = true;
+                    matched = "";
+                    if (is(c, w + 4, "WHERE")) matched = " AND ( " + join(c, w + 5, next) + " )";
+                    else if (w + 4 != next) throw fail();
+                    deletion = "";
+                } else {
+                    if (!is(c, w + 3, "UPDATE") || !is(c, w + 4, "SET")) throw fail();
+                    int delete = top(c, w + 5, next, "DELETE");
+                    int end = delete < 0 ? next : delete;
+                    int where = top(c, w + 5, end, "WHERE");
+                    List<String> set = new ArrayList<>(c.subList(w + 5, where < 0 ? end : where));
+                    unqualify(set);
+                    String filter = where < 0 ? "" : " AND ( " + join(c, where + 1, end) + " )";
+                    update =
+                            "UPDATE "
+                                    + target
+                                    + " AS "
+                                    + alias
+                                    + " SET "
+                                    + String.join(" ", set)
+                                    + " FROM "
+                                    + source
+                                    + " WHERE "
+                                    + condition
+                                    + filter;
+                    if (delete >= 0) {
+                        if (!is(c, delete + 1, "WHERE")) throw fail();
+                        checkOnColumns(c.subList(open, close + 1), set, alias);
+                        matched = filter;
+                        // evaluated with the updated values
+                        deletion =
+                                " AND EXISTS ( SELECT 1 FROM "
+                                        + source
+                                        + " WHERE "
+                                        + condition
+                                        + " AND ( "
+                                        + join(c, delete + 2, next)
+                                        + " ) )";
+                    }
                 }
-                int where = top(c, w + 5, next, "WHERE");
-                List<String> set = new ArrayList<>(c.subList(w + 5, where < 0 ? next : where));
-                unqualify(set);
-                update =
-                        "UPDATE "
-                                + target
-                                + " AS "
-                                + alias
-                                + " SET "
-                                + String.join(" ", set)
-                                + " FROM "
-                                + source
-                                + " WHERE "
-                                + condition
-                                + (where < 0 ? "" : " AND ( " + join(c, where + 1, next) + " )");
             } else if (is(c, w, "WHEN")
                     && is(c, w + 1, "NOT")
                     && is(c, w + 2, "MATCHED")
@@ -121,11 +152,42 @@ final class OracleMerge {
             }
             w = next;
         }
-        if (update != null) changes.add(OracleMode.translate(update));
-        if (insert != null) changes.add(OracleMode.translate(insert));
+        if (matched != null) {
+            add(
+                    "INSERT INTO "
+                            + ROWS
+                            + " SELECT "
+                            + alias
+                            + " . rowid FROM "
+                            + target
+                            + " AS "
+                            + alias
+                            + " , "
+                            + source
+                            + " WHERE "
+                            + condition
+                            + matched,
+                    false);
+        }
+        if (update != null) add(update, true);
+        if (insert != null) add(insert, true);
+        if (deletion != null) {
+            add(
+                    "DELETE FROM "
+                            + target
+                            + " AS "
+                            + alias
+                            + " WHERE "
+                            + alias
+                            + " . rowid IN ( SELECT r FROM "
+                            + ROWS
+                            + " )"
+                            + deletion,
+                    deleteOnly);
+        }
         if (changes.isEmpty()) throw fail();
         check =
-                update == null
+                !hasMatched
                         ? null
                         : OracleMode.translate(
                                 "SELECT 1 FROM "
@@ -140,7 +202,7 @@ final class OracleMerge {
                                         + alias
                                         + " . rowid HAVING count ( * ) > 1");
         correlatedCheck =
-                update == null
+                !hasMatched
                         ? null
                         : OracleMode.translate(
                                 "SELECT 1 FROM "
@@ -152,6 +214,36 @@ final class OracleMerge {
                                         + " WHERE "
                                         + condition
                                         + " ) > 1 LIMIT 1");
+    }
+
+    private void add(String sql, boolean count) throws SQLException {
+        changes.add(OracleMode.translate(sql));
+        counted.add(count);
+    }
+
+    /** As in Oracle (ORA-38104), DELETE WHERE needs the ON columns to keep their values. */
+    private static void checkOnColumns(List<String> condition, List<String> set, String alias)
+            throws SQLException {
+        int depth = 0;
+        for (int i = 0; i + 1 < set.size(); i++) {
+            if (set.get(i).equals("(")) depth++;
+            if (set.get(i).equals(")")) depth--;
+            if (depth != 0 || !set.get(i + 1).equals("=")) continue;
+            for (int j = 0; j < condition.size(); j++) {
+                if (condition.get(j).equalsIgnoreCase(set.get(i))
+                        && (j < 2
+                                || !condition.get(j - 1).equals(".")
+                                || condition.get(j - 2).equalsIgnoreCase(alias))) {
+                    throw new SQLException(
+                            "ORA-38104: columns referenced in the ON clause cannot be updated: "
+                                    + set.get(i));
+                }
+            }
+        }
+    }
+
+    private boolean deletes() {
+        return counted.contains(false);
     }
 
     private static SQLException fail() {
@@ -241,6 +333,11 @@ final class OracleMerge {
         if (merge.check != null) parts.add(0, merge.check);
         List<PreparedStatement> statements = new ArrayList<>();
         List<Integer> counts = new ArrayList<>();
+        if (merge.deletes()) {
+            try (Statement temp = raw.createStatement()) {
+                temp.execute(CREATE_ROWS);
+            }
+        }
         try {
             for (String part : parts) {
                 PreparedStatement statement;
@@ -248,7 +345,12 @@ final class OracleMerge {
                     statement = raw.prepareStatement(part);
                 } catch (SQLException e) {
                     String message = String.valueOf(e.getMessage());
-                    if (!part.equals(merge.check) || !message.contains("rowid")) throw e;
+                    if (!part.equals(merge.check) || !message.contains("rowid")) {
+                        if (merge.deletes() && message.contains("rowid")) {
+                            throw OracleMode.unsupported("DELETE in MERGE without a rowid");
+                        }
+                        throw e;
+                    }
                     part = merge.correlatedCheck;
                     statement = raw.prepareStatement(part);
                 }
@@ -259,7 +361,8 @@ final class OracleMerge {
             for (PreparedStatement p : statements) p.close();
             throw e;
         }
-        Handler h = new Handler(raw, wrapper, statements, counts, merge.check != null);
+        Handler h =
+                new Handler(raw, wrapper, statements, counts, merge.check != null, merge.counted);
         return (PreparedStatement)
                 Proxy.newProxyInstance(
                         PreparedStatement.class.getClassLoader(),
@@ -273,6 +376,7 @@ final class OracleMerge {
         private final List<PreparedStatement> statements;
         private final List<Integer> counts;
         private final boolean checked;
+        private final List<Boolean> counted;
         private final Map<Integer, Object[]> bound = new TreeMap<>();
         private final List<Map<Integer, Object[]>> batch = new ArrayList<>();
         private long updated = -1;
@@ -282,12 +386,14 @@ final class OracleMerge {
                 Object wrapper,
                 List<PreparedStatement> statements,
                 List<Integer> counts,
-                boolean checked) {
+                boolean checked,
+                List<Boolean> counted) {
             this.raw = raw;
             this.wrapper = wrapper;
             this.statements = statements;
             this.counts = counts;
             this.checked = checked;
+            this.counted = counted;
         }
 
         @Override
@@ -419,7 +525,17 @@ final class OracleMerge {
                         }
                     }
                     long total = 0;
-                    for (; i < statements.size(); i++) total += statements.get(i).executeUpdate();
+                    boolean deletes =
+                            counted.contains(false); // the remembered rows are not counted
+                    if (deletes) {
+                        s.execute(CREATE_ROWS);
+                        s.execute("DELETE FROM " + ROWS);
+                    }
+                    for (int change = 0; i < statements.size(); i++, change++) {
+                        int count = statements.get(i).executeUpdate();
+                        if (counted.get(change)) total += count;
+                    }
+                    if (deletes) s.execute("DELETE FROM " + ROWS);
                     done = true;
                     return updated = total;
                 } finally {

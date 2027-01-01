@@ -225,7 +225,6 @@ public class OracleModeTest {
             }
             refused(c, "DELETE FROM t WHERE ROWNUM <= 1");
             refused(c, "SELECT id FROM t WHERE id = 1 OR ROWNUM <= 1");
-            refused(c, "ALTER TABLE t MODIFY n VARCHAR2(3)");
 
             // MERGE
             s.execute("CREATE TABLE target(k NUMBER PRIMARY KEY, v VARCHAR2(20))");
@@ -470,6 +469,74 @@ public class OracleModeTest {
                     "SELECT * FROM dept d, emp e LEFT JOIN phone p ON p.emp_id = e.id"
                             + " WHERE d.id = e.dept_id(+)");
             refused(c, "SELECT (SELECT COUNT(*) FROM emp e WHERE e.dept_id(+) = d.id) FROM dept d");
+        }
+    }
+
+    @Test
+    public void modifyAndMergeDelete(@org.junit.jupiter.api.io.TempDir java.io.File dir)
+            throws Exception {
+        String url = "jdbc:sqlite:" + new java.io.File(dir, "m.db") + "?oracle_mode=true";
+        try (Connection c = DriverManager.getConnection(url);
+                Statement s = c.createStatement()) {
+            s.execute("PRAGMA foreign_keys = ON");
+            s.execute("CREATE SEQUENCE seq");
+            s.execute(
+                    "CREATE TABLE p(id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR2(3) NOT"
+                            + " NULL, note VARCHAR2(10) DEFAULT 'x', n NUMBER)");
+            s.execute("CREATE TABLE child(p_id INT REFERENCES p(id) ON DELETE CASCADE)");
+            s.execute("CREATE INDEX p_name ON p(name)");
+            s.execute("CREATE TABLE log(id INT)");
+            s.execute(
+                    "CREATE TRIGGER p_log AFTER INSERT ON p BEGIN INSERT INTO log VALUES (new.id);"
+                            + " END");
+            s.execute("CREATE VIEW pv AS SELECT name FROM p");
+            s.execute("INSERT INTO p(name) VALUES ('abc')");
+            s.execute("INSERT INTO child VALUES (1)");
+            fails(c, "INSERT INTO p(name) VALUES ('abcd')");
+
+            s.execute("ALTER TABLE p MODIFY name VARCHAR2(5)");
+            s.execute("INSERT INTO p(name) VALUES ('abcde')");
+            fails(c, "INSERT INTO p(name) VALUES ('abcdef')");
+            fails(c, "INSERT INTO p(name) VALUES (NULL)");
+            fails(c, "ALTER TABLE p MODIFY name VARCHAR2(4)"); // a value is too long
+            fails(c, "ALTER TABLE p MODIFY name NUMBER"); // the column is not empty
+            s.execute("ALTER TABLE p MODIFY (name NULL, note DEFAULT 'y', n VARCHAR2(2))");
+            s.execute("INSERT INTO p(name) VALUES (NULL)");
+            eq(c, "SELECT note FROM p ORDER BY id", "x,x,y");
+            eq(c, "SELECT COUNT(*) FROM child", "1");
+            eq(c, "SELECT COUNT(*) FROM log", "3");
+            eq(c, "SELECT COUNT(*) FROM pv", "3");
+            eq(c, "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='p'", "p_name");
+            eq(c, "SELECT seq FROM sqlite_sequence WHERE name='p'", "3");
+            eq(c, "PRAGMA foreign_keys", "1");
+
+            s.execute("CREATE TABLE t(id INT, v INT)");
+            s.execute("CREATE TABLE src(id INT, v INT)");
+            s.execute("INSERT INTO t VALUES (1, 10), (2, 20), (3, 30)");
+            s.execute("INSERT INTO src VALUES (1, 100), (2, 200), (4, 400)");
+            // DELETE WHERE sees the updated values and only the updated rows
+            int n =
+                    s.executeUpdate(
+                            "MERGE INTO t d USING src s ON (d.id = s.id) WHEN MATCHED THEN UPDATE"
+                                    + " SET d.v = s.v DELETE WHERE d.v > 150 OR d.id = 3 WHEN NOT"
+                                    + " MATCHED THEN INSERT (id, v) VALUES (s.id, s.v)");
+            check(n == 3, "merge count " + n);
+            eq(c, "SELECT id || ':' || v FROM t ORDER BY id", "1:100,3:30,4:400");
+            // a DELETE branch, with the parameter in its condition
+            try (PreparedStatement p =
+                    c.prepareStatement(
+                            "MERGE INTO t d USING src s ON (d.id = s.id) WHEN MATCHED THEN DELETE"
+                                    + " WHERE s.v > ? WHEN NOT MATCHED THEN INSERT (id, v) VALUES"
+                                    + " (s.id, s.v)")) {
+                p.setInt(1, 150);
+                int count = p.executeUpdate();
+                check(count == 2, "delete count " + count);
+            }
+            eq(c, "SELECT id || ':' || v FROM t ORDER BY id", "1:100,2:200,3:30");
+            fails(
+                    c,
+                    "MERGE INTO t d USING src s ON (d.id = s.id) WHEN MATCHED THEN UPDATE SET d.id"
+                            + " = 9 DELETE WHERE 1 = 1");
         }
     }
 

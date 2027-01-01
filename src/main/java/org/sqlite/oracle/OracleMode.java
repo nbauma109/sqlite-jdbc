@@ -78,6 +78,24 @@ public final class OracleMode {
                             && args[0] instanceof String
                             && (name.startsWith("prepare")
                                     || name.startsWith("execute")
+                                    || name.equals("addBatch"))
+                            && OracleModify.isModify((String) args[0])) {
+                        if (!name.equals("execute")
+                                && !name.equals("executeUpdate")
+                                && !name.equals("executeLargeUpdate")) {
+                            throw unsupported("ALTER TABLE MODIFY through " + name);
+                        }
+                        OracleModify.run(((Statement) target).getConnection(), (String) args[0]);
+                        if (name.equals("executeUpdate")) return 0;
+                        if (name.equals("executeLargeUpdate")) return 0L;
+                        merged[0] = 0;
+                        return false;
+                    }
+                    if (args != null
+                            && args.length > 0
+                            && args[0] instanceof String
+                            && (name.startsWith("prepare")
+                                    || name.startsWith("execute")
                                     || name.equals("addBatch"))) {
                         Connection raw =
                                 target instanceof Connection
