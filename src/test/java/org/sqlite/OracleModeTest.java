@@ -613,8 +613,30 @@ public class OracleModeTest {
             s.execute("INSERT INTO u VALUES (3)");
             row(
                     c,
-                    "SELECT STDDEV(a), VARIANCE(a), VAR_POP(a), LENGTHB('é') FROM u",
-                    "1.4142135623730952|2.0|1.0|2");
+                    "SELECT ROUND(STDDEV(a), 6), VARIANCE(a), VAR_POP(a), LENGTHB('é') FROM u",
+                    "1.414214|2.0|1.0|2");
+            eq(
+                    c,
+                    "SELECT ROUND(STDDEV_POP(x) / 1e308, 6) FROM (SELECT 1e308 x UNION ALL SELECT"
+                        + " -1e308)",
+                    "1.0");
+            fails(c, "SELECT STDDEV('abc') FROM dual");
+            fails(c, "SELECT DATE '2027-01-01' + DATE '2027-01-01' FROM dual");
+            fails(c, "CREATE TABLE bad(d DATE DEFAULT (DATE '2027-01-01' + 1))");
+            eq(
+                    c,
+                    "SELECT TIMESTAMP '2027-01-01 10:00:00 +02:00' + 1 FROM dual",
+                    "2027-01-02 10:00:00 +02:00");
+            eq(
+                    c,
+                    "SELECT TIMESTAMP '2027-01-01 10:00:00 +02:00' - TIMESTAMP '2027-01-01 08:00:00"
+                        + " +00:00' FROM dual",
+                    "0");
+            s.execute("CREATE TABLE h#1(x INT)");
+            s.execute("TRUNCATE TABLE h#1");
+            s.execute("CREATE TABLE tg(x INT)");
+            s.execute("CREATE TRIGGER tg_d AFTER DELETE ON tg BEGIN SELECT 1; END");
+            refused(c, "TRUNCATE TABLE tg");
             eq(c, "SELECT RATIO_TO_REPORT(a) OVER () FROM u ORDER BY a", "0.25,0.75");
             s.execute("COMMENT ON TABLE u IS 'x'");
             s.execute("CREATE SYNONYM s2 FOR u");

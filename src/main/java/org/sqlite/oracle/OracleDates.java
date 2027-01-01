@@ -4,7 +4,9 @@ import org.sqlite.Function;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.DateTimeException;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -19,7 +21,9 @@ import java.util.regex.Pattern;
 final class OracleDates {
 
     private static final Pattern DATE =
-            Pattern.compile("\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?)?");
+            Pattern.compile(
+                    "(\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}(:\\d{2}(?:\\.\\d{1,9})?)?)?)"
+                            + "( ?[+-]\\d{2}:\\d{2})?");
     private static final Pattern NUMBER_PREFIX =
             Pattern.compile("\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?");
     private static final double DAY_NANOS = 86_400e9;
@@ -176,27 +180,52 @@ final class OracleDates {
                 });
     }
 
-    private static LocalDateTime date(Object v) {
-        if (!(v instanceof String) || !DATE.matcher((String) v).matches()) return null;
-        String text = (String) v;
+    /** A stored date, with the time zone offset which it may end with. */
+    private static final class Moment {
+        final LocalDateTime local;
+        final String zone; // as written, or empty
+
+        Moment(LocalDateTime local, String zone) {
+            this.local = local;
+            this.zone = zone;
+        }
+
+        LocalDateTime utc() {
+            if (zone.isEmpty()) return local;
+            return local.minusSeconds(ZoneOffset.of(zone.trim()).getTotalSeconds());
+        }
+    }
+
+    private static Moment date(Object v) {
+        if (!(v instanceof String)) return null;
+        Matcher m = DATE.matcher((String) v);
+        if (!m.matches()) return null;
+        String text = m.group(1);
+        String zone = m.group(4) == null ? "" : m.group(4);
         try {
-            return OracleFormats.parseStored(text.length() == 10 ? text + " 00:00:00" : text);
-        } catch (DateTimeParseException e) {
+            if (text.length() == 10) text += " 00:00:00";
+            Moment moment = new Moment(OracleFormats.parseStored(text), zone);
+            moment.utc(); // checks the offset
+            return moment;
+        } catch (DateTimeException e) {
             return null;
         }
     }
 
-    private static String shift(LocalDateTime d, double days) {
+    private static String shift(Moment d, double days) {
         // rounded to microseconds, as a fraction of a day is not exact
         long micros = Math.round(days * DAY_NANOS / 1000);
-        return OracleFormats.store(d.plus(micros, ChronoUnit.MICROS));
+        return OracleFormats.store(d.local.plus(micros, ChronoUnit.MICROS)) + d.zone;
     }
 
-    private static Object add(Object x, Object y) {
+    private static Object add(Object x, Object y) throws SQLException {
         if (x == null || y == null) return null;
-        LocalDateTime a = date(x), b = date(y);
-        if (a != null && b == null) return shift(a, number(y).doubleValue());
-        if (b != null && a == null) return shift(b, number(x).doubleValue());
+        Moment a = date(x), b = date(y);
+        if (a != null && b != null) {
+            throw new SQLException("ORA-00975: date + date not allowed");
+        }
+        if (a != null) return shift(a, number(y).doubleValue());
+        if (b != null) return shift(b, number(x).doubleValue());
         Number m = number(x), n = number(y);
         if (m instanceof Long && n instanceof Long) {
             long r = m.longValue() + n.longValue();
@@ -207,9 +236,12 @@ final class OracleDates {
 
     private static Object subtract(Object x, Object y) {
         if (x == null || y == null) return null;
-        LocalDateTime a = date(x), b = date(y);
+        Moment a = date(x), b = date(y);
         if (a != null && b != null) {
-            double days = ChronoUnit.NANOS.between(b, a) / DAY_NANOS;
+            boolean zoned = !a.zone.isEmpty() && !b.zone.isEmpty();
+            LocalDateTime from = zoned ? b.utc() : b.local;
+            LocalDateTime to = zoned ? a.utc() : a.local;
+            double days = ChronoUnit.NANOS.between(from, to) / DAY_NANOS;
             if (days == Math.rint(days)) return (long) days;
             return days;
         }

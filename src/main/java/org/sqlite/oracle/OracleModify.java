@@ -144,7 +144,9 @@ final class OracleModify {
         List<String> statements = new ArrayList<>();
         for (List<String> part : split(spec.subList(1, spec.size() - 1))) {
             if (part.isEmpty()
-                    || up(part.get(0)).matches("CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK")) {
+                    || up(part.get(0)).matches("CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK")
+                    || part.stream()
+                            .anyMatch(w -> up(w).matches("CONSTRAINT|PRIMARY|UNIQUE|FOREIGN"))) {
                 throw OracleMode.unsupported("adding constraints with ALTER TABLE");
             }
             statements.add(

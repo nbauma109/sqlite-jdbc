@@ -1,8 +1,11 @@
 package org.sqlite.oracle;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** Token-level rewrites of Oracle syntax, applied before the core translation. */
 final class OracleRewrites {
@@ -18,7 +21,7 @@ final class OracleRewrites {
         if (is(c, 0, "DROP") && is(c, 1, "SEQUENCE")) {
             return "DELETE FROM oracle_sequences WHERE name = '" + sequenceName(c, 2) + "'";
         }
-        String statement = statements(c);
+        String statement = statements(c, connection);
         if (statement != null) return statement;
         OracleDates.literals(c);
         OracleOuterJoins.apply(c, connection);
@@ -36,7 +39,11 @@ final class OracleRewrites {
         }
         ratioToReport(c);
         // not in table definitions, which must not depend on the functions of this mode
-        if (!ddl || c.stream().anyMatch("SELECT"::equalsIgnoreCase)) OracleDates.arithmetic(c);
+        if (!ddl || c.stream().anyMatch("SELECT"::equalsIgnoreCase)) {
+            OracleDates.arithmetic(c);
+        } else {
+            refuseDateArithmetic(c);
+        }
         concat(c);
         OracleSyntax.rownum(c);
         OracleSyntax.quoteHashNames(c);
@@ -44,10 +51,15 @@ final class OracleRewrites {
     }
 
     /** Whole statements which SQLite writes differently, or null. */
-    private static String statements(List<String> c) throws SQLException {
+    private static String statements(List<String> c, Connection connection) throws SQLException {
+        OracleSyntax.quoteHashNames(c);
         if (is(c, 0, "TRUNCATE") && is(c, 1, "TABLE")) {
             int end = c.size() > 3 && is(c, 3, ".") ? 5 : 3;
             if (c.size() < end) throw OracleMode.unsupported("this TRUNCATE");
+            // Oracle TRUNCATE fires no trigger, which a DELETE would do
+            if (connection != null && hasDeleteTrigger(connection, c.get(end - 1))) {
+                throw OracleMode.unsupported("TRUNCATE of a table with DELETE triggers");
+            }
             return "DELETE FROM " + String.join("", c.subList(2, end));
         }
         if (is(c, 0, "COMMENT") && is(c, 1, "ON")) {
@@ -72,6 +84,44 @@ final class OracleRewrites {
         return null;
     }
 
+    private static boolean hasDeleteTrigger(Connection c, String table) throws SQLException {
+        String name = table.startsWith("\"") ? table.substring(1, table.length() - 1) : table;
+        String sql = "SELECT sql FROM %s WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE";
+        String all =
+                String.format(sql, "sqlite_master")
+                        + " UNION ALL "
+                        + String.format(sql, "sqlite_temp_master");
+        try (PreparedStatement p = c.prepareStatement(all)) {
+            p.setString(1, name);
+            p.setString(2, name);
+            try (ResultSet r = p.executeQuery()) {
+                Pattern delete = Pattern.compile("(?i)\\bDELETE\\s+ON\\b");
+                while (r.next()) {
+                    if (delete.matcher(r.getString(1)).find()) return true;
+                }
+                return false;
+            }
+        }
+    }
+
+    /**
+     * Date arithmetic cannot be applied to table definitions, so refuse it there instead of letting
+     * SQLite compute with the year.
+     */
+    private static void refuseDateArithmetic(List<String> c) throws SQLException {
+        boolean date = false, operator = false;
+        for (int i = 1; i < c.size(); i++) {
+            String w = c.get(i);
+            if (w.matches("'\\d{4}-\\d{2}-\\d{2}.*'") || w.equalsIgnoreCase("SYSDATE")) date = true;
+            if ((w.equals("+") || w.equals("-"))
+                    && c.get(i - 1).matches("[A-Za-z0-9_.\"')][\\s\\S]*")
+                    && !c.get(i - 1).equalsIgnoreCase("DEFAULT")) operator = true;
+        }
+        if (date && operator) {
+            throw OracleMode.unsupported("date arithmetic in a table definition");
+        }
+    }
+
     /** RATIO_TO_REPORT(x) OVER (w) -> x * 1.0 / sum(x) OVER (w) */
     private static void ratioToReport(List<String> c) throws SQLException {
         for (int i = 0; i + 1 < c.size(); i++) {
@@ -83,6 +133,10 @@ final class OracleRewrites {
             int end = closing(c, close + 2);
             String x = String.join(" ", c.subList(i + 1, close + 1));
             String window = String.join(" ", c.subList(close + 1, end + 1));
+            // x and the window appear twice, which would add parameters
+            if (c.subList(i, end + 1).stream().anyMatch(w -> w.matches("[?:@$].*"))) {
+                throw OracleMode.unsupported("parameters in RATIO_TO_REPORT");
+            }
             replace(c, i, end + 1, "( " + x + " * 1.0 / sum " + x + " " + window + " )");
         }
     }

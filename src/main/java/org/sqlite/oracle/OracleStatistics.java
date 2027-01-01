@@ -2,6 +2,8 @@ package org.sqlite.oracle;
 
 import org.sqlite.Function;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
 import java.sql.Connection;
 import java.sql.SQLException;
 
@@ -9,9 +11,10 @@ import java.sql.SQLException;
 final class OracleStatistics extends Function.Aggregate {
 
     private final boolean population, root, singleIsZero;
-    // plain fields, so that the copy made for each group starts empty
+    // immutable values, so that the copy made for each group starts empty
     private long count;
-    private double mean, squares;
+    private BigDecimal sum = BigDecimal.ZERO, squares = BigDecimal.ZERO; // exact
+    private boolean infinite;
 
     private OracleStatistics(boolean population, boolean root, boolean singleIsZero) {
         this.population = population;
@@ -31,22 +34,54 @@ final class OracleStatistics extends Function.Aggregate {
 
     @Override
     protected void xStep() throws SQLException {
-        if (value_type(0) == 5) return; // NULL
-        double x = value_double(0);
-        double delta = x - mean;
-        mean += delta / ++count;
-        squares += delta * (x - mean);
+        int type = value_type(0);
+        if (type == 5) return; // NULL
+        BigDecimal x;
+        if (type == 1) {
+            x = BigDecimal.valueOf(value_long(0));
+        } else if (type == 2) {
+            double d = value_double(0);
+            if (Double.isInfinite(d)) {
+                infinite = true;
+                count++;
+                return;
+            }
+            x = new BigDecimal(d);
+        } else {
+            try {
+                if (type != 3) throw new NumberFormatException();
+                x = new BigDecimal(value_text(0).trim());
+                if (Math.abs(x.scale()) > 400) throw new NumberFormatException();
+            } catch (NumberFormatException e) {
+                throw new SQLException("ORA-01722: invalid number");
+            }
+        }
+        count++;
+        sum = sum.add(x);
+        squares = squares.add(x.multiply(x));
     }
 
     @Override
     protected void xFinal() throws SQLException {
-        if (count == 0 || count == 1 && !population && !singleIsZero) {
+        if (count == 0 || count == 1 && !population && !singleIsZero || infinite) {
             result();
         } else if (count == 1) {
             result(0.0);
         } else {
-            double variance = squares / (population ? count : count - 1);
-            result(root ? Math.sqrt(variance) : variance);
+            BigDecimal n = BigDecimal.valueOf(count);
+            BigDecimal divisor = n.multiply(population ? n : BigDecimal.valueOf(count - 1));
+            BigDecimal variance =
+                    n.multiply(squares)
+                            .subtract(sum.multiply(sum))
+                            .divide(divisor, MathContext.DECIMAL128);
+            if (!root) {
+                result(variance.doubleValue());
+                return;
+            }
+            // scaled, as the variance may not fit in a double when its root does
+            int half = (variance.precision() - variance.scale()) / 2;
+            double scaled = Math.sqrt(variance.movePointLeft(2 * half).doubleValue());
+            result(scaled * Math.pow(10, half));
         }
     }
 }
