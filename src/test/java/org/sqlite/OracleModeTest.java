@@ -1,10 +1,7 @@
 package org.sqlite;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import org.junit.jupiter.api.Test;
-
 import java.sql.*;
+import org.junit.jupiter.api.Test;
 
 public class OracleModeTest {
     static void eq(Connection c, String sql, String expected) {
@@ -41,7 +38,7 @@ public class OracleModeTest {
     }
 
     static void check(boolean ok, String msg) {
-        assertTrue(ok, msg);
+        if (!ok) throw new AssertionError(msg);
     }
 
     @Test
@@ -777,8 +774,9 @@ public class OracleModeTest {
             throws Exception {
         String path = new java.io.File(dir, "plain.db").getAbsolutePath();
         try (Connection c =
-                DriverManager.getConnection("jdbc:sqlite:" + path + "?x_oracle_mode=true")) {
-            assertTrue(c instanceof SQLiteConnection);
+                DriverManager.getConnection(
+                        "jdbc:sqlite:file:" + path.replace('\\', '/') + "?x_oracle_mode=true")) {
+            check(c instanceof SQLiteConnection, "not a plain connection");
         }
     }
 

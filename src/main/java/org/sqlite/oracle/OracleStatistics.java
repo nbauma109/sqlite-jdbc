@@ -1,11 +1,10 @@
 package org.sqlite.oracle;
 
-import org.sqlite.Function;
-
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.sql.Connection;
 import java.sql.SQLException;
+import org.sqlite.Function;
 
 /** STDDEV, VARIANCE and their sample and population forms. */
 final class OracleStatistics extends Function.Aggregate {

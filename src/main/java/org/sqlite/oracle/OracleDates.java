@@ -1,7 +1,5 @@
 package org.sqlite.oracle;
 
-import org.sqlite.Function;
-
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.DateTimeException;
@@ -14,6 +12,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.sqlite.Function;
 
 /**
  * Date literals and date arithmetic. SQLite has no date type: dates are text, which its + and -

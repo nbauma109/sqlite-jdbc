@@ -1,7 +1,5 @@
 package org.sqlite.oracle;
 
-import org.sqlite.Function;
-
 import java.io.IOException;
 import java.io.PushbackReader;
 import java.io.Reader;
@@ -14,6 +12,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.sqlite.Function;
 
 /** Partial Oracle compatibility for SQLite, meant for tests. Requires org.xerial:sqlite-jdbc. */
 public final class OracleMode {
@@ -81,7 +80,9 @@ public final class OracleMode {
                         Connection raw = ((Statement) target).getConnection();
                         try (PreparedStatement p =
                                 OracleMerge.prepare(raw, owner, (String) args[0])) {
-                            long count = p.executeLargeUpdate();
+                            // executeLargeUpdate() is missing on the Android versions which are
+                            // supported
+                            long count = p.executeUpdate();
                             merged[0] = count;
                             if (name.equals("executeUpdate")) return (int) count;
                             if (name.equals("executeLargeUpdate")) return count;

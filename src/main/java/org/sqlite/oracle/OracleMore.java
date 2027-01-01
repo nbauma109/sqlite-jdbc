@@ -1,7 +1,5 @@
 package org.sqlite.oracle;
 
-import org.sqlite.Function;
-
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -11,6 +9,7 @@ import java.time.*;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.sqlite.Function;
 
 /** Conversion, RAW, regular expression and aggregate functions. */
 final class OracleMore {

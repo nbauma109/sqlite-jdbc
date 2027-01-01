@@ -3,6 +3,7 @@ package org.sqlite.nativeimage;
 import org.graalvm.nativeimage.hosted.Feature;
 import org.graalvm.nativeimage.hosted.RuntimeClassInitialization;
 import org.graalvm.nativeimage.hosted.RuntimeJNIAccess;
+import org.graalvm.nativeimage.hosted.RuntimeProxyCreation;
 import org.graalvm.nativeimage.hosted.RuntimeResourceAccess;
 import org.sqlite.BusyHandler;
 import org.sqlite.Collation;
@@ -25,6 +26,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.sql.CallableStatement;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
 
 @AndroidSignatureIgnore(explanation = "Used by GraalVM only")
 public class SqliteJdbcFeature implements Feature {
@@ -36,6 +43,18 @@ public class SqliteJdbcFeature implements Feature {
         RuntimeClassInitialization.initializeAtBuildTime(OSInfo.class);
         RuntimeClassInitialization.initializeAtBuildTime(ProcessRunner.class);
         RuntimeClassInitialization.initializeAtBuildTime(LibraryLoaderUtil.class);
+        // Oracle mode wraps these JDBC objects in dynamic proxies
+        for (Class<?> type :
+                new Class<?>[] {
+                    Connection.class,
+                    Statement.class,
+                    PreparedStatement.class,
+                    CallableStatement.class,
+                    DatabaseMetaData.class,
+                    ResultSet.class
+                }) {
+            RuntimeProxyCreation.register(type);
+        }
         a.registerReachabilityHandler(
                 this::nativeDbReachable, method(SQLiteJDBCLoader.class, "initialize"));
     }
