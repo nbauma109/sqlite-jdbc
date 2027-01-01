@@ -2,6 +2,7 @@ package org.sqlite.oracle;
 
 import org.sqlite.Function;
 
+import java.io.IOException;
 import java.io.PushbackReader;
 import java.io.Reader;
 import java.lang.reflect.InvocationHandler;
@@ -87,16 +88,21 @@ public final class OracleMode {
                                         || name.equals("setNString")
                                         || name.equals("setObject"))) {
                             args[1] = null;
-                        } else if (args[0] instanceof Integer
+                        } else if (target instanceof PreparedStatement
+                                && args[0] instanceof Integer
                                 && args[1] instanceof Reader
                                 && name.endsWith("CharacterStream")) {
                             PushbackReader reader = new PushbackReader((Reader) args[1]);
-                            int first = reader.read();
-                            if (first < 0) {
-                                ((PreparedStatement) target).setString((Integer) args[0], null);
-                                return null;
+                            try {
+                                int first = reader.read();
+                                if (first < 0) {
+                                    ((PreparedStatement) target).setString((Integer) args[0], null);
+                                    return null;
+                                }
+                                reader.unread(first);
+                            } catch (IOException e) {
+                                throw new SQLException("Cannot read the character stream", e);
                             }
-                            reader.unread(first);
                             args[1] = reader;
                         }
                     }
@@ -117,7 +123,7 @@ public final class OracleMode {
                     }
                     if (r == ResultSet.class) {
                         boolean fromStatement = proxy instanceof Statement;
-                        return wrap(r, result, null, fromStatement ? proxy : null);
+                        return wrap(r, result, owner, fromStatement ? proxy : null);
                     }
                     return result;
                 };

@@ -87,7 +87,7 @@ public class JDBC implements Driver {
         int query = url.indexOf('?');
         if (query >= 0) {
             List<String> params = new ArrayList<>(Arrays.asList(url.substring(query + 1).split("&")));
-            if (params.remove(ORACLE_MODE)) {
+            if (params.removeIf(ORACLE_MODE::equals)) {
                 String plain = url.substring(0, query);
                 if (!params.isEmpty()) plain += "?" + String.join("&", params);
                 SQLiteConnection connection = createConnection(plain, info);

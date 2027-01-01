@@ -302,6 +302,47 @@ public class OracleModeTest {
     }
 
     @Test
+    public void reviewFindings() throws Exception {
+        String url = "jdbc:sqlite::memory:?oracle_mode=true&oracle_mode=true";
+        try (Connection c = DriverManager.getConnection(url)) {
+            eq(c, "SELECT file FROM pragma_database_list WHERE name = 'main'", "");
+            eq(c, "SELECT COUNT(*) FROM dual WHERE GREATEST(2, '10') = 10", "1");
+            eq(c, "SELECT COUNT(*) FROM dual WHERE LEAST(20, '1.5') = 1.5", "1");
+            try (ResultSet r = c.getMetaData().getTableTypes()) {
+                Statement s = r.getStatement();
+                check(s == null || s.getConnection() == c, "metadata statement connection");
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT ? FROM dual")) {
+                java.io.Reader broken =
+                        new java.io.Reader() {
+                            @Override
+                            public int read(char[] b, int off, int len) throws java.io.IOException {
+                                throw new java.io.IOException("broken");
+                            }
+
+                            @Override
+                            public void close() {}
+                        };
+                try {
+                    p.setCharacterStream(1, broken);
+                    check(false, "broken reader accepted");
+                } catch (SQLException e) {
+                    check(e.getCause() instanceof java.io.IOException, e.toString());
+                }
+            }
+            try (Statement s = c.createStatement();
+                    ResultSet r = s.executeQuery("SELECT 1 FROM dual")) {
+                try {
+                    r.updateCharacterStream(1, new java.io.StringReader(""));
+                    check(false, "read-only result set updated");
+                } catch (SQLException expected) {
+                    // the driver's own refusal, not a ClassCastException
+                }
+            }
+        }
+    }
+
+    @Test
     public void oracleModeNeedsAnExactParameter(@org.junit.jupiter.api.io.TempDir java.io.File dir)
             throws Exception {
         String path = new java.io.File(dir, "plain.db").getAbsolutePath();

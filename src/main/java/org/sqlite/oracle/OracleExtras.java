@@ -276,8 +276,18 @@ final class OracleExtras {
     private static Object[] sameType(Object[] a) {
         boolean numeric = a[0] instanceof Number;
         return Arrays.stream(a)
-                .map(v -> numeric ? (v instanceof Number ? v : decimal(v)) : v.toString())
+                .map(v -> numeric ? (v instanceof Number ? v : number(v)) : v.toString())
                 .toArray();
+    }
+
+    /** A Long or Double, so that SQLite gets a number back and not text. */
+    private static Number number(Object o) {
+        BigDecimal d = decimal(o);
+        try {
+            return d.longValueExact();
+        } catch (ArithmeticException e) {
+            return d.doubleValue();
+        }
     }
 
     private static BigDecimal decimal(Object o) {
