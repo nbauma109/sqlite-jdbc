@@ -27,6 +27,7 @@ public class OracleModeTest {
                 b.append('|').append(r.getString(i));
             }
             check(b.toString().equals(expected), sql + " -> " + b);
+            check(!r.next(), "extra rows: " + sql);
         }
     }
 
@@ -439,6 +440,24 @@ public class OracleModeTest {
                     c,
                     from + "d.id = e.dept_id(+) AND e.name(+) || 'x' = 'Annx' AND ROWNUM <= 5",
                     "IT:Ann,HR:");
+            // numbered, named and plain parameters keep their SQLite numbers
+            for (String first : new String[] {"?1", ":low"}) {
+                try (PreparedStatement p =
+                        c.prepareStatement(
+                                from
+                                        + "d.id > "
+                                        + first
+                                        + " AND d.id = e.dept_id(+)"
+                                        + " AND e.id(+) = ?")) {
+                    p.setInt(1, 0);
+                    p.setInt(2, 10);
+                    try (ResultSet r = p.executeQuery()) {
+                        int rows = 0;
+                        while (r.next()) rows++;
+                        check(rows == 2, first + ": " + rows);
+                    }
+                }
+            }
             refused(c, from + "d.id = e.dept_id(+) OR e.id = 1");
             refused(c, from + "d.id(+) = e.dept_id(+)");
             refused(c, from + "d.id = e.dept_id(+) AND e.id = d.id(+)");

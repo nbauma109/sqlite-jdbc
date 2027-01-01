@@ -425,7 +425,7 @@ It covers most of what the Oracle modes of H2 and HSQLDB add:
 - `MERGE` with `UPDATE` and `INSERT` branches, each with an optional `WHERE`. It runs as separate
   statements inside a savepoint. Use `prepareStatement`, `execute` or `executeUpdate`.
 - The `(+)` outer join operator in a `WHERE` clause, with the same rules as in H2: one outer joined
-  table per condition, no `OR`, no subquery, no correlation column and no `LEFT`/`RIGHT`/`FULL`/`NATURAL` join
+  table per predicate, no `OR`, no subquery in a predicate that uses `(+)`, no correlation column and no `LEFT`/`RIGHT`/`FULL`/`NATURAL` join
   in the same query block.
 - Sequences with `NEXTVAL`/`CURRVAL`, also as column defaults (kept in an `oracle_sequences` table).
 - `VARCHAR2(n)` limits, `LONG`, `LONG RAW`, `ENABLE`/`DISABLE` after `NOT NULL`.

@@ -88,10 +88,7 @@ final class OracleOuterJoins {
     static void apply(List<String> c, Connection connection) throws SQLException {
         if (c.stream().noneMatch(OracleOuterJoins::marker)) return;
         // parameters are numbered, because predicates are moved
-        int parameter = 0;
-        for (int i = 0; i < c.size(); i++) {
-            if (c.get(i).equals("?")) c.set(i, "?" + ++parameter);
-        }
+        numberParameters(c);
         OracleOuterJoins joins = new OracleOuterJoins(connection);
         // from the last SELECT to the first one, so that subqueries are done first
         for (int i = c.size() - 1; i >= 0; i--) {
@@ -99,6 +96,24 @@ final class OracleOuterJoins {
         }
         if (c.stream().anyMatch(OracleOuterJoins::marker)) {
             throw OracleMode.unsupported("(+) in this position");
+        }
+    }
+
+    /** Gives each parameter the number SQLite would give it at its original position. */
+    private static void numberParameters(List<String> c) {
+        Map<String, Integer> names = new HashMap<>();
+        int highest = 0;
+        for (int i = 0; i < c.size(); i++) {
+            String t = c.get(i);
+            if (t.equals("?")) {
+                c.set(i, "?" + ++highest);
+            } else if (t.matches("\\?\\d{1,9}")) {
+                highest = Math.max(highest, Integer.parseInt(t.substring(1)));
+            } else if (t.matches("[:@$][A-Za-z0-9_]+")) {
+                Integer number = names.get(t);
+                if (number == null) names.put(t, number = ++highest);
+                c.set(i, "?" + number);
+            }
         }
     }
 
