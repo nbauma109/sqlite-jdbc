@@ -2,6 +2,8 @@ package org.sqlite.oracle;
 
 import org.sqlite.Function;
 
+import java.io.PushbackReader;
+import java.io.Reader;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -27,16 +29,17 @@ public final class OracleMode {
         try (Statement s = c.createStatement()) {
             s.execute("CREATE TEMP VIEW IF NOT EXISTS dual AS SELECT 'X' AS dummy");
         }
-        return wrap(Connection.class, c, null);
+        return wrap(Connection.class, c, null, null);
     }
 
     /* ---------- JDBC wrapper: translates SQL before the driver sees it ---------- */
 
-    private static <T> T wrap(Class<T> type, Object target, Connection owner) {
+    private static <T> T wrap(Class<T> type, Object target, Object connection, Object statement) {
         InvocationHandler h =
                 (proxy, method, args) -> {
                     String name = method.getName();
-                    if (owner != null && name.equals("getConnection")) return owner;
+                    if (connection != null && name.equals("getConnection")) return connection;
+                    if (statement != null && name.equals("getStatement")) return statement;
                     if (args != null
                             && args.length > 0
                             && args[0] instanceof String
@@ -45,13 +48,25 @@ public final class OracleMode {
                                     || name.equals("addBatch"))) {
                         args[0] = translate((String) args[0]);
                     }
-                    if (args != null
-                            && args.length >= 2
-                            && "".equals(args[1])
-                            && (name.equals("setString")
-                                    || name.equals("setNString")
-                                    || name.equals("setObject"))) {
-                        args[1] = null;
+                    // Oracle treats an empty string as NULL, whichever setter is used
+                    if (args != null && args.length >= 2) {
+                        if ("".equals(args[1])
+                                && (name.equals("setString")
+                                        || name.equals("setNString")
+                                        || name.equals("setObject"))) {
+                            args[1] = null;
+                        } else if (args[0] instanceof Integer
+                                && args[1] instanceof Reader
+                                && name.endsWith("CharacterStream")) {
+                            PushbackReader reader = new PushbackReader((Reader) args[1]);
+                            int first = reader.read();
+                            if (first < 0) {
+                                ((PreparedStatement) target).setString((Integer) args[0], null);
+                                return null;
+                            }
+                            reader.unread(first);
+                            args[1] = reader;
+                        }
                     }
                     Object result;
                     try {
@@ -59,12 +74,18 @@ public final class OracleMode {
                     } catch (InvocationTargetException e) {
                         throw e.getCause();
                     }
+                    if (result == null) return null;
                     Class<?> r = method.getReturnType();
-                    if (result != null
-                            && (r == Statement.class
-                                    || r == PreparedStatement.class
-                                    || r == CallableStatement.class)) {
-                        return wrap(r, result, (Connection) proxy);
+                    Object owner = connection != null ? connection : proxy;
+                    if (r == Statement.class
+                            || r == PreparedStatement.class
+                            || r == CallableStatement.class
+                            || r == DatabaseMetaData.class) {
+                        return wrap(r, result, owner, null);
+                    }
+                    if (r == ResultSet.class) {
+                        boolean fromStatement = proxy instanceof Statement;
+                        return wrap(r, result, null, fromStatement ? proxy : null);
                     }
                     return result;
                 };
@@ -145,7 +166,7 @@ public final class OracleMode {
                         && r + 3 == end
                         && (words.get(r - 1).equals("WHERE") || words.get(r - 1).equals("AND"))
                         && (words.get(r + 1).equals("<=") || words.get(r + 1).equals("<"))
-                        && words.get(r + 2).matches("\\d+");
+                        && words.get(r + 2).matches("\\d{1,18}");
         List<String> changesMeaning =
                 Arrays.asList(
                         "OR",

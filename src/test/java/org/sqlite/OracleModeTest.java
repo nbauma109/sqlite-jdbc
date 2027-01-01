@@ -77,6 +77,23 @@ public class OracleModeTest {
             refused(c, "DROP SEQUENCE \"a' OR '1'='1\"");
             refused(c, "CREATE SEQUENCE bad START WITH abc");
             refused(c, "CREATE SEQUENCE bad INCREMENT BY");
+            try (Statement s = c.createStatement()) {
+                s.execute("CREATE VIEW v AS SELECT CAST(name AS VARCHAR2(20)) AS n FROM emp");
+            }
+            eq(c, "SELECT SUBSTR('abc', 2, 9223372036854775807) FROM dual", "bc");
+            eq(c, "SELECT TRUNC(9007199254740993) FROM dual", "9007199254740993");
+            eq(c, "SELECT GREATEST(2, '10') FROM dual", "10");
+            refused(c, "SELECT id FROM emp WHERE ROWNUM <= 99999999999999999999");
+            check(c.getMetaData().getConnection() == c, "metadata connection");
+            try (Statement s = c.createStatement();
+                    ResultSet r = s.executeQuery("SELECT 1 FROM dual")) {
+                check(r.getStatement() == s, "result set statement");
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT NVL(?, 'none') FROM dual")) {
+                p.setCharacterStream(1, new java.io.StringReader(""));
+                ResultSet r = p.executeQuery();
+                check(r.next() && r.getString(1).equals("none"), "empty stream");
+            }
             refused(c, "SELECT * FROM emp CONNECT BY PRIOR id = boss");
             try (Statement s = c.createStatement()) {
                 s.execute("CREATE SEQUENCE seq START WITH 10 INCREMENT BY 5 NOCACHE");
@@ -88,7 +105,7 @@ public class OracleModeTest {
                                     + "')");
                     check(false, "length limit");
                 } catch (SQLException e) {
-                    check(true, "");
+                    check(e.getMessage().contains("CHECK constraint"), e.getMessage());
                 }
             }
             eq(c, "SELECT seq.CURRVAL FROM dual", "10");
@@ -132,6 +149,30 @@ public class OracleModeTest {
                     "SELECT * FROM (SELECT name FROM emp WHERE name IS NOT NULL ORDER BY name DESC)"
                             + " WHERE ROWNUM <= 2",
                     "Cid,Bob");
+        }
+    }
+
+    @Test
+    public void oracleModeNeedsAnExactParameter() throws Exception {
+        try (Connection c =
+                DriverManager.getConnection("jdbc:sqlite::memory:?x_oracle_mode=true")) {
+            assertTrue(c instanceof SQLiteConnection);
+        }
+    }
+
+    @Test
+    public void readOnlyDatabase(@org.junit.jupiter.api.io.TempDir java.io.File dir)
+            throws Exception {
+        String url = "jdbc:sqlite:" + new java.io.File(dir, "ro.db").getAbsolutePath();
+        try (Connection c = DriverManager.getConnection(url);
+                Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE t(a)");
+        }
+        SQLiteConfig config = new SQLiteConfig();
+        config.setReadOnly(true);
+        try (Connection c =
+                DriverManager.getConnection(url + "?oracle_mode=true", config.toProperties())) {
+            eq(c, "SELECT NVL(NULL, 1) FROM dual", "1");
         }
     }
 }

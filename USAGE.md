@@ -418,7 +418,14 @@ Collation.destroy(conn, "REVERSE");
 Add `oracle_mode=true` to the URL: `jdbc:sqlite:app.db?oracle_mode=true`. It is meant for tests.
 
 Supported: `DUAL`, `SYSDATE`, `MINUS`, sequences (kept in an `oracle_sequences` table), `''` as `NULL`,
-`VARCHAR2(n)` limits, `FETCH FIRST`, `LISTAGG`, simple `ROWNUM`, and common functions.
+`VARCHAR2(n)` limits, `FETCH FIRST`, `LISTAGG`, simple `ROWNUM`.
+
+Functions: `ADD_MONTHS`, `ASCII`, `BITAND`, `CHR`, `CONCAT`, `DECODE`, `EXTRACT`, `GREATEST`, `INITCAP`,
+`INSTR`, `LAST_DAY`, `LEAST`, `LPAD`, `MONTHS_BETWEEN`, `NEXT_DAY`, `NVL`, `NVL2`, `REGEXP_COUNT`,
+`REGEXP_LIKE`, `REGEXP_REPLACE`, `REGEXP_SUBSTR`, `REMAINDER`, `REVERSE`, `RPAD`, `SUBSTR`, `SYS_GUID`,
+`TO_CHAR`, `TO_DATE`, `TO_NUMBER`, `TRANSLATE`, `TRUNC`.
+
+Unlike in Oracle, a rollback also rewinds sequences, so `NEXTVAL` can return the same value again.
 
 Not supported: `(+)` joins, `CONNECT BY`, `MERGE`, PL/SQL, `SQLiteDataSource`.
 Integer division and `NULL` ordering still behave as in SQLite.

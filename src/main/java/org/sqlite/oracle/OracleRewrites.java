@@ -174,7 +174,8 @@ final class OracleRewrites {
     private static void lengthChecks(List<String> c) {
         for (int i = 1; i + 3 < c.size(); i++) {
             if ((is(c, i, "VARCHAR2") || is(c, i, "NVARCHAR2") || is(c, i, "CHAR"))
-                    && c.get(i + 1).equals("(")) {
+                    && c.get(i + 1).equals("(")
+                    && !is(c, i - 1, "AS")) {
                 int close = is(c, i + 3, "CHAR") || is(c, i + 3, "BYTE") ? i + 4 : i + 3;
                 if (close != i + 3) c.remove(i + 3);
                 c.add(i + 4, "CHECK ( length ( " + c.get(i - 1) + " ) <= " + c.get(i + 2) + " )");

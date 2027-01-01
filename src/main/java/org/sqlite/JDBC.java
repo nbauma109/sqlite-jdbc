@@ -17,6 +17,9 @@
 package org.sqlite;
 
 import java.sql.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Properties;
 import org.sqlite.jdbc4.JDBC4Connection;
 import org.sqlite.oracle.OracleMode;
@@ -81,12 +84,20 @@ public class JDBC implements Driver {
         if (!isValidURL(url)) {
             return null;
         }
-        if (url.contains(ORACLE_MODE)) {
-            String plain =
-                    url.replace("?" + ORACLE_MODE + "&", "?")
-                            .replace("?" + ORACLE_MODE, "")
-                            .replace("&" + ORACLE_MODE, "");
-            return OracleMode.enable(createConnection(plain, info));
+        int query = url.indexOf('?');
+        if (query >= 0) {
+            List<String> params = new ArrayList<>(Arrays.asList(url.substring(query + 1).split("&")));
+            if (params.remove(ORACLE_MODE)) {
+                String plain = url.substring(0, query);
+                if (!params.isEmpty()) plain += "?" + String.join("&", params);
+                SQLiteConnection connection = createConnection(plain, info);
+                try {
+                    return OracleMode.enable(connection);
+                } catch (SQLException e) {
+                    connection.close();
+                    throw e;
+                }
+            }
         }
         return createConnection(url, info);
     }

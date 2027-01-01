@@ -1,5 +1,6 @@
 package org.sqlite.oracle;
 
+import java.math.BigDecimal;
 import java.sql.*;
 import java.time.DayOfWeek;
 import java.time.LocalDateTime;
@@ -54,7 +55,8 @@ final class OracleExtras {
                             return len < 1
                                     ? null
                                     : s.substring(
-                                            (int) from, (int) Math.min(s.length(), from + len));
+                                            (int) from,
+                                            (int) (from + Math.min(len, s.length() - from)));
                         }));
         add(
                 c,
@@ -123,8 +125,18 @@ final class OracleExtras {
                 0,
                 0,
                 a -> UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT));
-        add(c, "GREATEST", 1, 255, strict(a -> Arrays.stream(a).max(OracleExtras::compare).get()));
-        add(c, "LEAST", 1, 255, strict(a -> Arrays.stream(a).min(OracleExtras::compare).get()));
+        add(
+                c,
+                "GREATEST",
+                1,
+                255,
+                strict(a -> Arrays.stream(sameType(a)).max(OracleExtras::compare).get()));
+        add(
+                c,
+                "LEAST",
+                1,
+                255,
+                strict(a -> Arrays.stream(sameType(a)).min(OracleExtras::compare).get()));
         add(
                 c,
                 "REGEXP_LIKE",
@@ -217,6 +229,9 @@ final class OracleExtras {
                 2,
                 strict(
                         a -> {
+                            if (a[0] instanceof Long && (a.length == 1 || num(a[1]) >= 0)) {
+                                return a[0];
+                            }
                             if (a[0] instanceof Number) {
                                 double f = Math.pow(10, a.length == 2 ? num(a[1]) : 0),
                                         v = dbl(a[0]) * f;
@@ -247,6 +262,9 @@ final class OracleExtras {
             s.execute(
                     "CREATE TABLE IF NOT EXISTS oracle_sequences(name TEXT PRIMARY KEY, "
                             + "next_value INTEGER NOT NULL, step INTEGER NOT NULL)");
+        } catch (SQLException e) {
+            if ((e.getErrorCode() & 0xff) != 8)
+                throw e; // SQLITE_READONLY: no sequences, rest works
         }
         Map<String, Long> current = new HashMap<>(); // CURRVAL is per session, as in Oracle
         add(
@@ -312,9 +330,20 @@ final class OracleExtras {
         return Pattern.compile(o.toString());
     }
 
+    private static Object[] sameType(Object[] a) {
+        boolean numeric = a[0] instanceof Number;
+        return Arrays.stream(a)
+                .map(v -> numeric ? (v instanceof Number ? v : decimal(v)) : v.toString())
+                .toArray();
+    }
+
+    private static BigDecimal decimal(Object o) {
+        return new BigDecimal(o.toString().trim());
+    }
+
     private static int compare(Object x, Object y) {
-        return x instanceof Number && y instanceof Number
-                ? Double.compare(dbl(x), dbl(y))
+        return x instanceof Number
+                ? decimal(x).compareTo(decimal(y))
                 : x.toString().compareTo(y.toString());
     }
 
