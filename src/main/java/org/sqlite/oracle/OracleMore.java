@@ -130,14 +130,15 @@ final class OracleMore {
         OracleMode.add(
                 c,
                 "replace",
-                3,
+                2,
                 3,
                 org.sqlite.Function.FLAG_DETERMINISTIC,
                 a -> {
                     if (a[0] == null) return null;
                     String source = a[0].toString();
-                    if (a[1] == null) return source;
-                    return source.replace(a[1].toString(), a[2] == null ? "" : a[2].toString());
+                    if (a[1] == null || a[1].toString().isEmpty()) return source;
+                    String replacement = a.length < 3 || a[2] == null ? "" : a[2].toString();
+                    return source.replace(a[1].toString(), replacement);
                 });
         add(
                 c,

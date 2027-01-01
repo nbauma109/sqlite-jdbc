@@ -216,7 +216,19 @@ final class OracleExtras {
         try (Statement s = c.createStatement()) {
             s.execute(
                     "CREATE TABLE IF NOT EXISTS oracle_sequences(name TEXT PRIMARY KEY, "
-                            + "next_value INTEGER NOT NULL, step INTEGER NOT NULL)");
+                            + "next_value INTEGER NOT NULL, step INTEGER NOT NULL, "
+                            + "used INTEGER NOT NULL DEFAULT 0)");
+            try (ResultSet r =
+                    s.executeQuery(
+                            "SELECT 1 FROM pragma_table_info('oracle_sequences') "
+                                    + "WHERE name = 'used'")) {
+                if (!r.next()) {
+                    // a table of an earlier version: its sequences are taken as used
+                    s.execute(
+                            "ALTER TABLE oracle_sequences "
+                                    + "ADD COLUMN used INTEGER NOT NULL DEFAULT 1");
+                }
+            }
         } catch (SQLException e) {
             if ((e.getErrorCode() & 0xff) != 8)
                 throw e; // SQLITE_READONLY: no sequences, rest works
@@ -230,8 +242,8 @@ final class OracleExtras {
                 a -> {
                     try (PreparedStatement p =
                             c.prepareStatement(
-                                    "UPDATE oracle_sequences SET next_value = next_value + step "
-                                            + "WHERE name = ? RETURNING next_value - step")) {
+                                    "UPDATE oracle_sequences SET next_value = next_value + step,"
+                                        + " used = 1 WHERE name = ? RETURNING next_value - step")) {
                         p.setString(1, a[0].toString());
                         try (ResultSet r = p.executeQuery()) {
                             if (!r.next())

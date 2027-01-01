@@ -63,7 +63,7 @@ final class OracleStatistics extends Function.Aggregate {
 
     @Override
     protected void xFinal() throws SQLException {
-        if (count == 0 || count == 1 && !population && !singleIsZero || infinite) {
+        if (count == 0 || count == 1 && !population && !singleIsZero || count > 1 && infinite) {
             result();
         } else if (count == 1) {
             result(0.0);

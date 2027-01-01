@@ -6,7 +6,9 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.DateTimeException;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -191,7 +193,10 @@ final class OracleDates {
         }
 
         LocalDateTime utc() {
-            if (zone.isEmpty()) return local;
+            if (zone.isEmpty()) {
+                ZonedDateTime here = local.atZone(ZoneId.systemDefault());
+                return here.withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+            }
             return local.minusSeconds(ZoneOffset.of(zone.trim()).getTotalSeconds());
         }
     }
@@ -238,7 +243,8 @@ final class OracleDates {
         if (x == null || y == null) return null;
         Moment a = date(x), b = date(y);
         if (a != null && b != null) {
-            boolean zoned = !a.zone.isEmpty() && !b.zone.isEmpty();
+            // a value without a time zone is in the one of the session
+            boolean zoned = !a.zone.isEmpty() || !b.zone.isEmpty();
             LocalDateTime from = zoned ? b.utc() : b.local;
             LocalDateTime to = zoned ? a.utc() : a.local;
             double days = ChronoUnit.NANOS.between(from, to) / DAY_NANOS;

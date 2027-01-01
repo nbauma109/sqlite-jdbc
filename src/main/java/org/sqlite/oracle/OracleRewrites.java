@@ -211,19 +211,23 @@ final class OracleRewrites {
         boolean ifExists = is(c, 2, "IF") && is(c, 3, "EXISTS");
         int i = ifExists ? 4 : 2;
         String name = sequenceName(c, i++);
-        List<String> set = new ArrayList<>();
+        Long restart = null, step = null;
         while (i < c.size() && !c.get(i).equals(";")) {
-            String column;
-            if (is(c, i, "RESTART") && is(c, i + 1, "WITH")) column = "next_value = ";
-            else if (is(c, i, "INCREMENT") && is(c, i + 1, "BY")) column = "step = ";
-            else if (is(c, i, "NOCACHE") || is(c, i, "NOCYCLE") || is(c, i, "NOORDER")) {
+            boolean restarts = is(c, i, "RESTART") && is(c, i + 1, "WITH");
+            if (restarts || is(c, i, "INCREMENT") && is(c, i + 1, "BY")) {
+                if (restarts) restart = number(c, i + 2);
+                else step = number(c, i + 2);
+                i += c.get(i + 2).equals("-") ? 4 : 3;
+            } else if (is(c, i, "NOCACHE") || is(c, i, "NOCYCLE") || is(c, i, "NOORDER")) {
                 i++;
-                continue;
             } else throw OracleMode.unsupported("sequence option " + c.get(i));
-            set.add(column + number(c, i + 2));
-            i += c.get(i + 2).equals("-") ? 4 : 3;
         }
-        if (set.isEmpty()) throw OracleMode.unsupported("this ALTER SEQUENCE");
+        if (restart == null && step == null) throw OracleMode.unsupported("this ALTER SEQUENCE");
+        List<String> set = new ArrayList<>();
+        if (restart != null) set.add("next_value = " + restart + ", used = 0");
+        // the next value follows the last one by the new step
+        else set.add("next_value = next_value + used * (" + step + " - step)");
+        if (step != null) set.add("step = " + step);
         if (!ifExists && connection != null) {
             try (PreparedStatement p =
                     connection.prepareStatement("SELECT 1 FROM oracle_sequences WHERE name = ?")) {

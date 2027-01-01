@@ -397,7 +397,7 @@ final class OracleModify {
 
     /** Whether the clause is the CHECK which was added for the length of the old type. */
     private static boolean lengthCheck(List<String> clause, Column old) {
-        if (old.type.size() < 3 || !up(old.type.get(0)).matches("N?VARCHAR2|N?CHAR|VARCHAR"))
+        if (old.type.size() < 3 || !up(old.type.get(0)).matches("N?VARCHAR2|CHAR|VARCHAR"))
             return false;
         String text = up(String.join("", clause)).replace("\"", "");
         String name = plain(old.name).toUpperCase(Locale.ROOT);
