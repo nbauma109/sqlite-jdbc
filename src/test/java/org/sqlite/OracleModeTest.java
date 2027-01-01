@@ -448,13 +448,14 @@ public class OracleModeTest {
                                         + "d.id > "
                                         + first
                                         + " AND d.id = e.dept_id(+)"
-                                        + " AND e.id(+) = ?")) {
+                                        + " AND e.id(+) = ? ORDER BY d.id")) {
                     p.setInt(1, 0);
                     p.setInt(2, 10);
                     try (ResultSet r = p.executeQuery()) {
-                        int rows = 0;
-                        while (r.next()) rows++;
-                        check(rows == 2, first + ": " + rows);
+                        StringBuilder b = new StringBuilder();
+                        while (r.next()) b.append(r.getString(1)).append(',');
+                        // "Ann" shows that the second parameter got the value 10
+                        check(b.toString().equals("IT:Ann,HR:,"), first + ": " + b);
                     }
                 }
             }
