@@ -478,7 +478,8 @@ final class OracleModify {
     }
 
     static String plain(String s) {
-        return s.startsWith("\"") ? s.substring(1, s.length() - 1) : s;
+        if (!s.startsWith("\"")) return s;
+        return s.substring(1, s.length() - 1).replace("\"\"", "\"");
     }
 
     static String quote(String name) {

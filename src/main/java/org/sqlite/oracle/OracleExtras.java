@@ -226,7 +226,8 @@ final class OracleExtras {
                     // a table of an earlier version: its sequences are taken as used
                     s.execute(
                             "ALTER TABLE oracle_sequences "
-                                    + "ADD COLUMN used INTEGER NOT NULL DEFAULT 1");
+                                    + "ADD COLUMN used INTEGER NOT NULL DEFAULT 0");
+                    s.execute("UPDATE oracle_sequences SET used = 1");
                 }
             }
         } catch (SQLException e) {

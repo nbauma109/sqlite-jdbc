@@ -170,8 +170,10 @@ final class OracleDates {
     static void register(Connection c) throws SQLException {
         // deterministic, so that SQLite can still use an index for "id = ? + 1"
         int flags = Function.FLAG_DETERMINISTIC;
+        // fixed for the connection, as a deterministic function must be
+        ZoneId session = ZoneId.systemDefault();
         OracleMode.add(c, "ora_add", 2, 2, flags, a -> add(a[0], a[1]));
-        OracleMode.add(c, "ora_sub", 2, 2, flags, a -> subtract(a[0], a[1]));
+        OracleMode.add(c, "ora_sub", 2, 2, flags, a -> subtract(a[0], a[1], session));
         OracleMode.add(
                 c,
                 "ora_months",
@@ -192,9 +194,9 @@ final class OracleDates {
             this.zone = zone;
         }
 
-        LocalDateTime utc() {
+        LocalDateTime utc(ZoneId session) {
             if (zone.isEmpty()) {
-                ZonedDateTime here = local.atZone(ZoneId.systemDefault());
+                ZonedDateTime here = local.atZone(session);
                 return here.withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
             }
             return local.minusSeconds(ZoneOffset.of(zone.trim()).getTotalSeconds());
@@ -210,7 +212,7 @@ final class OracleDates {
         try {
             if (text.length() == 10) text += " 00:00:00";
             Moment moment = new Moment(OracleFormats.parseStored(text), zone);
-            moment.utc(); // checks the offset
+            if (!zone.isEmpty()) ZoneOffset.of(zone.trim()); // checks the offset
             return moment;
         } catch (DateTimeException e) {
             return null;
@@ -239,14 +241,14 @@ final class OracleDates {
         return m.doubleValue() + n.doubleValue();
     }
 
-    private static Object subtract(Object x, Object y) {
+    private static Object subtract(Object x, Object y, ZoneId session) {
         if (x == null || y == null) return null;
         Moment a = date(x), b = date(y);
         if (a != null && b != null) {
             // a value without a time zone is in the one of the session
             boolean zoned = !a.zone.isEmpty() || !b.zone.isEmpty();
-            LocalDateTime from = zoned ? b.utc() : b.local;
-            LocalDateTime to = zoned ? a.utc() : a.local;
+            LocalDateTime from = zoned ? b.utc(session) : b.local;
+            LocalDateTime to = zoned ? a.utc(session) : a.local;
             double days = ChronoUnit.NANOS.between(from, to) / DAY_NANOS;
             if (days == Math.rint(days)) return (long) days;
             return days;

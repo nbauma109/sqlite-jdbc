@@ -201,7 +201,7 @@ public final class OracleMode {
     // Strings, quoted identifiers and comments are single tokens, so they are never rewritten.
     private static final Pattern TOKEN =
             Pattern.compile(
-                    "[xX]'[0-9a-fA-F]*'|'(?:[^']|'')*'|\"[^\"]*\"|--[^\\n"
+                    "[xX]'[0-9a-fA-F]*'|'(?:[^']|'')*'|\"(?:[^\"]*+\"\")*+[^\"]*\"|--[^\\n"
                         + "]*|/\\*.*?\\*/|\\(\\s*\\+\\s*\\)|\\s+|[A-Za-z_][A-Za-z0-9_$#]*|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|\\.\\d+|<=|>=|<>|!=|==|\\|\\||<<|>>|[:@$?][A-Za-z0-9_]*|.",
                     Pattern.DOTALL);
 
