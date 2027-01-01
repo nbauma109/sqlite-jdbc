@@ -22,8 +22,10 @@ final class OracleMerge {
 
     private final String correlatedCheck; // for targets without a rowid
 
-    private static final String ROWS = "temp.ora_merge_rows";
-    static final String CREATE_ROWS = "CREATE TEMP TABLE IF NOT EXISTS ora_merge_rows(r INTEGER)";
+    // a private name, not to touch a temporary table of the application
+    private final String rows = "ora_merge_" + UUID.randomUUID().toString().replace("-", "");
+    private String targetName;
+    private final List<String> updatedWithDelete = new ArrayList<>();
 
     final String check;
     final List<String> changes = new ArrayList<>();
@@ -57,6 +59,7 @@ final class OracleMerge {
             target += "." + c.get(i + 1);
             i += 2;
         }
+        targetName = target;
         String alias = c.get(using - 1); // the name itself when there is no alias
         int on = find(c, using, "ON");
         String source = join(c, using + 1, on);
@@ -103,6 +106,9 @@ final class OracleMerge {
                     if (delete >= 0) {
                         if (!is(c, delete + 1, "WHERE")) throw fail();
                         checkOnColumns(c.subList(open, close + 1), set, alias);
+                        for (int k = 1; k < set.size(); k++) {
+                            if (set.get(k).equals("=")) updatedWithDelete.add(set.get(k - 1));
+                        }
                         matched = filter;
                         // evaluated with the updated values
                         deletion =
@@ -155,7 +161,7 @@ final class OracleMerge {
         if (matched != null) {
             add(
                     "INSERT INTO "
-                            + ROWS
+                            + rows
                             + " SELECT "
                             + alias
                             + " . rowid FROM "
@@ -180,7 +186,7 @@ final class OracleMerge {
                             + " WHERE "
                             + alias
                             + " . rowid IN ( SELECT r FROM "
-                            + ROWS
+                            + rows
                             + " )"
                             + deletion,
                     deleteOnly);
@@ -244,6 +250,38 @@ final class OracleMerge {
 
     private boolean deletes() {
         return counted.contains(false);
+    }
+
+    private String createRows() {
+        return "CREATE TEMP TABLE IF NOT EXISTS " + rows + "(r INTEGER)";
+    }
+
+    /** Rows to delete are found by rowid, so the UPDATE must not change it. */
+    private void checkRowidKept(Connection c) throws SQLException {
+        if (updatedWithDelete.isEmpty()) return;
+        List<String> keys = new ArrayList<>(Arrays.asList("rowid", "_rowid_", "oid"));
+        int dot = targetName.lastIndexOf('.');
+        String schema = dot < 0 ? "" : targetName.substring(0, dot + 1);
+        String pragma = "PRAGMA " + schema + "table_info(" + targetName.substring(dot + 1) + ")";
+        try (Statement s = c.createStatement();
+                ResultSet r = s.executeQuery(pragma)) {
+            String key = null;
+            int size = 0;
+            while (r.next()) {
+                if (r.getInt("pk") == 0) continue;
+                size++;
+                if ("INTEGER".equalsIgnoreCase(r.getString("type"))) key = r.getString("name");
+            }
+            if (size == 1 && key != null) keys.add(key);
+        }
+        for (String column : updatedWithDelete) {
+            String name =
+                    column.startsWith("\"") ? column.substring(1, column.length() - 1) : column;
+            if (keys.stream().anyMatch(name::equalsIgnoreCase)) {
+                throw OracleMode.unsupported(
+                        "DELETE in a MERGE which updates the integer primary key");
+            }
+        }
     }
 
     private static SQLException fail() {
@@ -334,8 +372,9 @@ final class OracleMerge {
         List<PreparedStatement> statements = new ArrayList<>();
         List<Integer> counts = new ArrayList<>();
         if (merge.deletes()) {
+            merge.checkRowidKept(raw);
             try (Statement temp = raw.createStatement()) {
-                temp.execute(CREATE_ROWS);
+                temp.execute(merge.createRows());
             }
         }
         try {
@@ -361,8 +400,7 @@ final class OracleMerge {
             for (PreparedStatement p : statements) p.close();
             throw e;
         }
-        Handler h =
-                new Handler(raw, wrapper, statements, counts, merge.check != null, merge.counted);
+        Handler h = new Handler(raw, wrapper, statements, counts, merge);
         return (PreparedStatement)
                 Proxy.newProxyInstance(
                         PreparedStatement.class.getClassLoader(),
@@ -376,7 +414,7 @@ final class OracleMerge {
         private final List<PreparedStatement> statements;
         private final List<Integer> counts;
         private final boolean checked;
-        private final List<Boolean> counted;
+        private final OracleMerge merge;
         private final Map<Integer, Object[]> bound = new TreeMap<>();
         private final List<Map<Integer, Object[]>> batch = new ArrayList<>();
         private long updated = -1;
@@ -386,14 +424,13 @@ final class OracleMerge {
                 Object wrapper,
                 List<PreparedStatement> statements,
                 List<Integer> counts,
-                boolean checked,
-                List<Boolean> counted) {
+                OracleMerge merge) {
             this.raw = raw;
             this.wrapper = wrapper;
             this.statements = statements;
             this.counts = counts;
-            this.checked = checked;
-            this.counted = counted;
+            this.checked = merge.check != null;
+            this.merge = merge;
         }
 
         @Override
@@ -444,6 +481,11 @@ final class OracleMerge {
                     return null;
                 case "close":
                     for (PreparedStatement p : statements) p.close();
+                    if (merge.deletes() && !raw.isClosed()) {
+                        try (Statement temp = raw.createStatement()) {
+                            temp.execute("DROP TABLE IF EXISTS temp." + merge.rows);
+                        }
+                    }
                     return null;
                 case "hashCode":
                     return System.identityHashCode(proxy);
@@ -525,17 +567,16 @@ final class OracleMerge {
                         }
                     }
                     long total = 0;
-                    boolean deletes =
-                            counted.contains(false); // the remembered rows are not counted
+                    boolean deletes = merge.deletes();
                     if (deletes) {
-                        s.execute(CREATE_ROWS);
-                        s.execute("DELETE FROM " + ROWS);
+                        s.execute(merge.createRows()); // a rollback may have removed it
+                        s.execute("DELETE FROM temp." + merge.rows);
                     }
                     for (int change = 0; i < statements.size(); i++, change++) {
                         int count = statements.get(i).executeUpdate();
-                        if (counted.get(change)) total += count;
+                        if (merge.counted.get(change)) total += count;
                     }
-                    if (deletes) s.execute("DELETE FROM " + ROWS);
+                    if (deletes) s.execute("DELETE FROM temp." + merge.rows);
                     done = true;
                     return updated = total;
                 } finally {

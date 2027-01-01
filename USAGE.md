@@ -430,7 +430,7 @@ It covers most of what the Oracle modes of H2 and HSQLDB add:
   in the same query block.
 - `ALTER TABLE t MODIFY` to change the type, length, default or `NOT NULL` of one or more columns.
   The table is rebuilt, keeping rows, indexes and triggers. As in Oracle, a column must be empty to
-  change its type family. Use `execute` or `executeUpdate`.
+  change its type family. Use `execute` or `executeUpdate`, not `prepareStatement`.
 - Sequences with `NEXTVAL`/`CURRVAL`, also as column defaults (kept in an `oracle_sequences` table).
 - `VARCHAR2(n)` limits, `LONG`, `LONG RAW`, `ENABLE`/`DISABLE` after `NOT NULL`.
 - Date format models (`YYYY`, `YY`, `MM`, `MON`, `MONTH`, `DD`, `DDD`, `DY`, `DAY`, `HH24`, `HH12`, `MI`,

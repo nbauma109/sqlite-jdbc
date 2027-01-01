@@ -537,6 +537,35 @@ public class OracleModeTest {
                     c,
                     "MERGE INTO t d USING src s ON (d.id = s.id) WHEN MATCHED THEN UPDATE SET d.id"
                             + " = 9 DELETE WHERE 1 = 1");
+            // temporary tables keep their indexes and triggers, a rowid column hides nothing
+            s.execute("CREATE TEMP TABLE tt(rowid TEXT, v VARCHAR2(3) NOT NULL)");
+            s.execute("CREATE INDEX tt_v ON tt(v)");
+            s.execute("CREATE TRIGGER tt_t AFTER DELETE ON tt BEGIN SELECT 1; END");
+            s.execute("INSERT INTO tt(_rowid_, rowid, v) VALUES (42, 'a', 'b')");
+            s.execute("CREATE TABLE ora_modify_copy(x INT)");
+            try (ResultSet open = s.executeQuery("SELECT * FROM tt")) {
+                s.executeUpdate("ALTER TABLE tt MODIFY v NOT NULL DISABLE");
+                check(open.isClosed(), "previous result still open");
+                check(s.getUpdateCount() == 0, "update count");
+            }
+            s.execute("INSERT INTO tt(rowid) VALUES ('n')");
+            eq(c, "SELECT _rowid_ FROM tt WHERE v = 'b'", "42");
+            eq(
+                    c,
+                    "SELECT name FROM sqlite_temp_master WHERE tbl_name='tt' AND type<>'table'"
+                            + " ORDER BY name",
+                    "tt_t,tt_v");
+            s.execute("CREATE TABLE k(id INTEGER PRIMARY KEY, n INT)");
+            s.execute("CREATE TEMP TABLE ora_merge_rows(r INT)");
+            s.execute("INSERT INTO ora_merge_rows VALUES (7)");
+            fails(
+                    c,
+                    "MERGE INTO k USING src s ON (k.n = s.id) WHEN MATCHED THEN UPDATE SET id = 9"
+                            + " DELETE WHERE 1 = 1");
+            s.execute(
+                    "MERGE INTO k USING src s ON (k.n = s.id) WHEN MATCHED THEN DELETE WHEN NOT"
+                            + " MATCHED THEN INSERT (n) VALUES (s.id)");
+            eq(c, "SELECT r FROM ora_merge_rows", "7");
         }
     }
 

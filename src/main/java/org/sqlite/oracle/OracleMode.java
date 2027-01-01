@@ -63,13 +63,14 @@ public final class OracleMode {
                                 && !name.equals("executeLargeUpdate")) {
                             throw unsupported("MERGE through " + name);
                         }
+                        closeResults((Statement) target);
                         Connection raw = ((Statement) target).getConnection();
                         try (PreparedStatement p =
                                 OracleMerge.prepare(raw, owner, (String) args[0])) {
                             long count = p.executeLargeUpdate();
+                            merged[0] = count;
                             if (name.equals("executeUpdate")) return (int) count;
                             if (name.equals("executeLargeUpdate")) return count;
-                            merged[0] = count;
                             return false;
                         }
                     }
@@ -85,10 +86,11 @@ public final class OracleMode {
                                 && !name.equals("executeLargeUpdate")) {
                             throw unsupported("ALTER TABLE MODIFY through " + name);
                         }
+                        closeResults((Statement) target);
                         OracleModify.run(((Statement) target).getConnection(), (String) args[0]);
+                        merged[0] = 0;
                         if (name.equals("executeUpdate")) return 0;
                         if (name.equals("executeLargeUpdate")) return 0L;
-                        merged[0] = 0;
                         return false;
                     }
                     if (args != null
@@ -150,6 +152,11 @@ public final class OracleMode {
                     return result;
                 };
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, h));
+    }
+
+    /** Ends the previous results of a statement which is about to run something itself. */
+    private static void closeResults(Statement s) throws SQLException {
+        s.execute("CREATE TEMP VIEW IF NOT EXISTS dual AS SELECT 'X' AS dummy");
     }
 
     /* ---------- SQL translation ---------- */

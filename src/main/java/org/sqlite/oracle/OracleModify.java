@@ -9,7 +9,6 @@ import java.util.*;
  */
 final class OracleModify {
 
-    private static final String COPY = "ora_modify_copy";
     private static final List<String> CLAUSES =
             Arrays.asList(
                     "CONSTRAINT",
@@ -84,7 +83,7 @@ final class OracleModify {
         String schema = null;
         int i = 2;
         if (words.get(3).equals(".")) {
-            schema = plain(words.get(2));
+            schema = plain(words.get(2)).toLowerCase(Locale.ROOT);
             i = 4;
         }
         String table = plain(words.get(i));
@@ -220,8 +219,11 @@ final class OracleModify {
             throws SQLException {
         String old = quote(schema) + "." + quote(table);
         List<String> dependent = new ArrayList<>(); // indexes and triggers
-        for (String master : new String[] {schema + ".sqlite_master", "temp.sqlite_master"}) {
-            if (master.startsWith("temp.") && schema.equalsIgnoreCase("temp")) continue;
+        // temporary triggers can be on a table of another schema
+        Set<String> masters = new LinkedHashSet<>();
+        masters.add(schema + ".sqlite_master");
+        masters.add("temp.sqlite_master");
+        for (String master : masters) {
             try (PreparedStatement p =
                     c.prepareStatement(
                             "SELECT sql FROM "
@@ -248,7 +250,8 @@ final class OracleModify {
             }
         }
 
-        execute(c, "CREATE TABLE " + quote(schema) + "." + COPY + " (" + body);
+        String copy = "ora_modify_" + UUID.randomUUID().toString().replace("-", "");
+        execute(c, "CREATE TABLE " + quote(schema) + "." + copy + " (" + body);
         List<String> columns = new ArrayList<>();
         try (Statement s = c.createStatement();
                 ResultSet r =
@@ -258,20 +261,24 @@ final class OracleModify {
                 if (r.getInt("hidden") == 0) columns.add(quote(r.getString("name")));
             }
         }
-        boolean rowid = true;
-        try (Statement s = c.createStatement()) {
-            s.executeQuery("SELECT rowid FROM " + old + " LIMIT 0").close();
-        } catch (SQLException e) {
-            rowid = false; // WITHOUT ROWID
+        // a column of the table may hide some of the names of the rowid
+        for (String rowid : new String[] {"rowid", "_rowid_", "oid"}) {
+            if (columns.stream().anyMatch(quote(rowid)::equalsIgnoreCase)) continue;
+            try (Statement s = c.createStatement()) {
+                s.executeQuery("SELECT " + rowid + " FROM " + old + " LIMIT 0").close();
+                columns.add(0, rowid);
+            } catch (SQLException e) {
+                // WITHOUT ROWID
+            }
+            break;
         }
-        if (rowid) columns.add(0, "rowid");
         String list = String.join(", ", columns);
         execute(
                 c,
                 "INSERT INTO "
                         + quote(schema)
                         + "."
-                        + COPY
+                        + copy
                         + " ("
                         + list
                         + ") SELECT "
@@ -279,7 +286,7 @@ final class OracleModify {
                         + " FROM "
                         + old);
         execute(c, "DROP TABLE " + old);
-        execute(c, "ALTER TABLE " + quote(schema) + "." + COPY + " RENAME TO " + quote(table));
+        execute(c, "ALTER TABLE " + quote(schema) + "." + copy + " RENAME TO " + quote(table));
         for (String statement : dependent) execute(c, statement);
         if (sequence != null) {
             try (PreparedStatement p =
@@ -299,7 +306,15 @@ final class OracleModify {
             String kind = Column.kind(clause);
             if (kind.equals("DEFAULT")) newDefault = true;
             else if (kind.equals("NOT") || kind.equals("NULL")) newNull = true;
-            else if (!kind.equals("ENABLE") && !kind.equals("DISABLE")) {
+            else if (kind.equals("DISABLE")) {
+                // as in CREATE TABLE, only NOT NULL can be disabled
+                int last = added.size() - 1;
+                if (last < 1 || !up(added.get(last - 1) + added.get(last)).equals("NOTNULL")) {
+                    throw OracleMode.unsupported("disabled constraints other than NOT NULL");
+                }
+                added.subList(last - 1, last + 1).clear();
+                continue;
+            } else if (!kind.equals("ENABLE")) {
                 throw OracleMode.unsupported("adding this constraint with ALTER TABLE MODIFY");
             }
             if (!kind.equals("NULL")) added.addAll(clause);
