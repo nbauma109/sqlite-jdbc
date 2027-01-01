@@ -19,6 +19,8 @@ final class OracleMerge {
 
     private static final Pattern NUMBERED = Pattern.compile("\\?(\\d+)");
 
+    private final String correlatedCheck; // for targets without a rowid
+
     final String check;
     final List<String> changes = new ArrayList<>();
 
@@ -137,6 +139,19 @@ final class OracleMerge {
                                         + " GROUP BY "
                                         + alias
                                         + " . rowid HAVING count ( * ) > 1");
+        correlatedCheck =
+                update == null
+                        ? null
+                        : OracleMode.translate(
+                                "SELECT 1 FROM "
+                                        + target
+                                        + " AS "
+                                        + alias
+                                        + " WHERE ( SELECT count ( * ) FROM "
+                                        + source
+                                        + " WHERE "
+                                        + condition
+                                        + " ) > 1 LIMIT 1");
     }
 
     private static SQLException fail() {
@@ -202,23 +217,41 @@ final class OracleMerge {
     /* ---------- execution ---------- */
 
     private static int parameters(String sql) {
-        Matcher m = NUMBERED.matcher(sql);
         int max = 0;
-        while (m.find()) max = Math.max(max, Integer.parseInt(m.group(1)));
+        for (String token : OracleMode.tokens(sql)) { // a string literal is one token
+            Matcher m = NUMBERED.matcher(token);
+            if (m.matches()) max = Math.max(max, Integer.parseInt(m.group(1)));
+        }
         return max;
+    }
+
+    private static OracleMerge parse(String sql) throws SQLException {
+        try {
+            return new OracleMerge(sql);
+        } catch (IndexOutOfBoundsException e) {
+            throw fail(); // the statement ends too early
+        }
     }
 
     /** A PreparedStatement that binds and runs all the parts of the MERGE. */
     static PreparedStatement prepare(Connection raw, Object wrapper, String sql)
             throws SQLException {
-        OracleMerge merge = new OracleMerge(sql);
+        OracleMerge merge = parse(sql);
         List<String> parts = new ArrayList<>(merge.changes);
         if (merge.check != null) parts.add(0, merge.check);
         List<PreparedStatement> statements = new ArrayList<>();
         List<Integer> counts = new ArrayList<>();
         try {
             for (String part : parts) {
-                statements.add(raw.prepareStatement(part));
+                PreparedStatement statement;
+                try {
+                    statement = raw.prepareStatement(part);
+                } catch (SQLException e) {
+                    if (!part.equals(merge.check) || !e.getMessage().contains("rowid")) throw e;
+                    part = merge.correlatedCheck;
+                    statement = raw.prepareStatement(part);
+                }
+                statements.add(statement);
                 counts.add(parameters(part));
             }
         } catch (SQLException e) {
@@ -277,6 +310,10 @@ final class OracleMerge {
                     return updated;
                 case "getResultSet":
                     return null;
+                case "getParameterMetaData":
+                    // the part with the highest ?NNN knows about every parameter
+                    int widest = counts.indexOf(Collections.max(counts));
+                    return statements.get(widest).getParameterMetaData();
                 case "getMoreResults":
                     updated = -1;
                     return false;
@@ -337,20 +374,33 @@ final class OracleMerge {
         }
 
         private int[] executeBatch() throws Throwable {
-            int[] results = new int[batch.size()];
+            List<Map<Integer, Object[]>> entries = new ArrayList<>(batch);
+            batch.clear();
+            Map<Integer, Object[]> current = new TreeMap<>(bound);
+            int[] results = new int[entries.size()];
+            int i = 0;
             try {
-                for (int i = 0; i < results.length; i++) {
-                    bound.clear();
-                    for (PreparedStatement p : statements) p.clearParameters();
-                    for (Object[] b : batch.get(i).values()) {
-                        bind((Method) b[0], (Object[]) b[1]);
-                    }
+                for (; i < results.length; i++) {
+                    rebind(entries.get(i));
                     results[i] = (int) run();
                 }
+            } catch (SQLException e) {
+                throw new BatchUpdateException(
+                        e.getMessage(),
+                        e.getSQLState(),
+                        e.getErrorCode(),
+                        Arrays.copyOf(results, i),
+                        e);
             } finally {
-                batch.clear();
+                rebind(current);
             }
             return results;
+        }
+
+        private void rebind(Map<Integer, Object[]> values) throws Throwable {
+            bound.clear();
+            for (PreparedStatement p : statements) p.clearParameters();
+            for (Object[] b : values.values()) bind((Method) b[0], (Object[]) b[1]);
         }
 
         private long run() throws SQLException {

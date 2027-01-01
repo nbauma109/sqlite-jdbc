@@ -19,7 +19,7 @@ final class OracleMore {
         dates(c);
         raw(c);
         regex(c);
-        add(c, "NANVL", 2, 2, a -> a[0] == null || a[1] == null ? null : a[0]);
+        add(c, "NANVL", 2, 2, a -> a[0]); // SQLite has no NaN
         add(
                 c,
                 "WIDTH_BUCKET",
@@ -29,7 +29,7 @@ final class OracleMore {
                         a -> {
                             double v = dbl(a[0]), low = dbl(a[1]), high = dbl(a[2]);
                             long n = (long) dbl(a[3]);
-                            if (n < 1 || low == high) {
+                            if (n < 1 || n != dbl(a[3]) || low == high) {
                                 throw new SQLException("WIDTH_BUCKET: invalid bounds or count");
                             }
                             double position = (v - low) / (high - low);
@@ -253,7 +253,8 @@ final class OracleMore {
                             if (!find(m, position(a, 2, a[0].toString()), arg(a, 3, 1))) {
                                 return 0L;
                             }
-                            return (arg(a, 4, 0) == 0 ? m.start() : m.end()) + 1L;
+                            int found = arg(a, 4, 0) == 0 ? m.start() : m.end();
+                            return a[0].toString().codePointCount(0, found) + 1L;
                         }));
         // REGEXP_REPLACE(source, pattern [, replacement [, position [, occurrence [, flags]]]])
         add(
@@ -305,7 +306,9 @@ final class OracleMore {
     private static int position(Object[] a, int i, String source) throws SQLException {
         long p = arg(a, i, 1);
         if (p < 1) throw new SQLException("the start position must be at least 1");
-        return p - 1 > source.length() ? -1 : (int) (p - 1);
+        return p - 1 > source.codePointCount(0, source.length())
+                ? -1
+                : source.offsetByCodePoints(0, (int) (p - 1));
     }
 
     private static boolean find(Matcher m, int from, long occurrence) {
@@ -318,11 +321,14 @@ final class OracleMore {
 
     /** MEDIAN of the non-NULL values. */
     private static final class Median extends Function.Aggregate {
-        private List<Double> values = new ArrayList<>();
+        private List<BigDecimal> values = new ArrayList<>();
 
         @Override
         protected void xStep() throws SQLException {
-            if (value_type(0) != 5) values.add(value_double(0)); // 5 is NULL
+            int type = value_type(0);
+            if (type == 1) values.add(BigDecimal.valueOf(value_long(0)));
+            else if (type == 2) values.add(BigDecimal.valueOf(value_double(0)));
+            else if (type != 5) values.add(new BigDecimal(value_text(0).trim())); // 5 is NULL
         }
 
         @Override
@@ -333,7 +339,13 @@ final class OracleMore {
             }
             Collections.sort(values);
             int n = values.size();
-            result((values.get((n - 1) / 2) + values.get(n / 2)) / 2);
+            BigDecimal median =
+                    values.get((n - 1) / 2).add(values.get(n / 2)).divide(BigDecimal.valueOf(2));
+            try {
+                result(median.longValueExact());
+            } catch (ArithmeticException e) {
+                result(median.doubleValue());
+            }
         }
 
         @Override

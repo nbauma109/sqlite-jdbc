@@ -129,89 +129,142 @@ final class OracleFormats {
         return out.toString();
     }
 
+    /**
+     * Without FX, Oracle lets any punctuation stand for any other, and blanks after names are
+     * skipped. A missing year or month is the current one and a missing day is the first.
+     */
     static OffsetDateTime parse(String value, String model, ZoneOffset zone) throws SQLException {
-        DateTimeFormatterBuilder b = new DateTimeFormatterBuilder().parseCaseInsensitive();
-        boolean year = false, month = false, day = false, hour = false, half = false;
-        boolean offset = false;
+        List<String> elements = new ArrayList<>();
         Matcher m = ELEMENT.matcher(model);
         while (m.find()) {
-            String t = m.group(), u = t.toUpperCase(Locale.ROOT);
+            if (!m.group().equalsIgnoreCase("FM")) elements.add(m.group());
+        }
+        Reading in = new Reading(value.trim(), model);
+        LocalDate today = LocalDate.now();
+        int year = today.getYear(), month = today.getMonthValue(), day = 1, dayOfYear = 0;
+        int hour = 0, minute = 0, second = 0, nanos = 0;
+        boolean halfDay = false, afternoon = false;
+        ZoneOffset offset = zone;
+        for (int i = 0; i < elements.size(); i++) {
+            String t = elements.get(i), u = t.toUpperCase(Locale.ROOT);
+            String next = i + 1 < elements.size() ? elements.get(i + 1) : "";
+            // digits run into the next number unless something separates them
+            boolean fixed = next.matches("(?i)YYYY|RRRR|YY|MM|DDD|DD|HH24|HH12|HH|MI|SS|FF.?");
+            String two = fixed ? "\\d{2}" : "\\d{1,2}";
             switch (u) {
-                case "FM":
-                    break;
                 case "YYYY":
                 case "RRRR":
-                    b.appendValue(ChronoField.YEAR, 4);
-                    year = true;
+                    year = in.number("\\d{4}");
                     break;
                 case "YY":
-                    b.appendValueReduced(ChronoField.YEAR, 2, 2, 2000);
-                    year = true;
+                    year = 2000 + in.number("\\d{2}");
                     break;
                 case "MM":
-                    b.appendValue(ChronoField.MONTH_OF_YEAR, 1, 2, SignStyle.NOT_NEGATIVE);
-                    month = true;
+                    month = in.number(two);
                     break;
                 case "MON":
-                    b.appendText(ChronoField.MONTH_OF_YEAR, TextStyle.SHORT);
-                    month = true;
-                    break;
                 case "MONTH":
-                    b.appendText(ChronoField.MONTH_OF_YEAR, TextStyle.FULL);
-                    month = true;
+                    month = in.month();
                     break;
                 case "DD":
-                    b.appendValue(ChronoField.DAY_OF_MONTH, 1, 2, SignStyle.NOT_NEGATIVE);
-                    day = true;
+                    day = in.number(two);
+                    break;
+                case "DDD":
+                    dayOfYear = in.number(fixed ? "\\d{3}" : "\\d{1,3}");
+                    break;
+                case "DY":
+                case "DAY":
+                    in.take("\\p{L}+ *");
                     break;
                 case "HH24":
-                    b.appendValue(ChronoField.HOUR_OF_DAY, 1, 2, SignStyle.NOT_NEGATIVE);
-                    hour = true;
+                    hour = in.number(two);
                     break;
                 case "HH":
                 case "HH12":
-                    b.appendValue(ChronoField.CLOCK_HOUR_OF_AMPM, 1, 2, SignStyle.NOT_NEGATIVE);
-                    hour = true;
-                    half = true;
+                    hour = in.number(two);
+                    if (hour < 1 || hour > 12) throw in.mismatch();
+                    halfDay = true;
                     break;
                 case "AM":
                 case "PM":
-                    b.appendText(ChronoField.AMPM_OF_DAY, TextStyle.SHORT);
+                    afternoon =
+                            in.take("(?i)[AP]\\.?M\\.?").toUpperCase(Locale.ROOT).startsWith("P");
                     break;
                 case "MI":
-                    b.appendValue(ChronoField.MINUTE_OF_HOUR, 1, 2, SignStyle.NOT_NEGATIVE);
+                    minute = in.number(two);
                     break;
                 case "SS":
-                    b.appendValue(ChronoField.SECOND_OF_MINUTE, 1, 2, SignStyle.NOT_NEGATIVE);
+                    second = in.number(two);
                     break;
                 case "TZH:TZM":
-                    b.appendOffset("+HH:MM", "+00:00");
-                    offset = true;
+                    offset = ZoneOffset.of(in.take("[+-]\\d{2}:\\d{2}"));
                     break;
                 default:
                     if (u.startsWith("FF")) {
-                        b.appendFraction(ChronoField.NANO_OF_SECOND, 1, 9, false);
+                        String digits = in.take("\\d{1,9}");
+                        nanos = Integer.parseInt((digits + "00000000").substring(0, 9));
                     } else if (u.startsWith("\"")) {
-                        b.appendLiteral(t.substring(1, t.length() - 1));
-                    } else if (u.length() == 1 && ("-/:.,; ".contains(u) || u.equals("T"))) {
-                        b.appendLiteral(t);
+                        in.take("(?i)" + Pattern.quote(t.substring(1, t.length() - 1)));
+                    } else if (u.equals("T")) {
+                        in.take("[Tt]");
+                    } else if (u.length() == 1 && "-/:.,; ".contains(u)) {
+                        // keep the sign of a time zone
+                        in.take(next.equalsIgnoreCase("TZH:TZM") ? " *" : "[\\p{Punct} ]*");
                     } else {
                         throw OracleMode.unsupported("date format " + model);
                     }
             }
         }
-        // As in Oracle, a missing year or month is the current one and a missing day is the first
-        LocalDate today = LocalDate.now();
-        if (!year) b.parseDefaulting(ChronoField.YEAR, today.getYear());
-        if (!month) b.parseDefaulting(ChronoField.MONTH_OF_YEAR, today.getMonthValue());
-        if (!day) b.parseDefaulting(ChronoField.DAY_OF_MONTH, 1);
-        if (!hour) b.parseDefaulting(ChronoField.HOUR_OF_DAY, 0);
-        else if (half && !model.toUpperCase(Locale.ROOT).matches(".*[AP]M.*")) {
-            b.parseDefaulting(ChronoField.AMPM_OF_DAY, 0);
+        in.end();
+        if (halfDay) hour = hour % 12 + (afternoon ? 12 : 0);
+        // LocalDate refuses impossible dates such as 30 February
+        LocalDate date =
+                dayOfYear > 0
+                        ? LocalDate.ofYearDay(year, dayOfYear)
+                        : LocalDate.of(year, month, day);
+        return OffsetDateTime.of(date.atTime(hour, minute, second, nanos), offset);
+    }
+
+    /** The part of a date value that has not been read yet. */
+    private static final class Reading {
+        private final String value;
+        private final String model;
+        private int at;
+
+        Reading(String value, String model) {
+            this.value = value;
+            this.model = model;
         }
-        DateTimeFormatter f = b.toFormatter(Locale.US).withResolverStyle(ResolverStyle.SMART);
-        LocalDateTime local = LocalDateTime.parse(value, f);
-        return OffsetDateTime.of(local, offset ? ZoneOffset.from(f.parse(value)) : zone);
+
+        String take(String regex) throws SQLException {
+            Matcher m = Pattern.compile(regex).matcher(value).region(at, value.length());
+            if (!m.lookingAt()) throw mismatch();
+            at = m.end();
+            return m.group();
+        }
+
+        int number(String regex) throws SQLException {
+            return Integer.parseInt(take(regex));
+        }
+
+        int month() throws SQLException {
+            String name = take("\\p{L}+").toUpperCase(Locale.ROOT);
+            take(" *");
+            for (Month month : Month.values()) {
+                if (month.name().equals(name) || month.name().substring(0, 3).equals(name)) {
+                    return month.getValue();
+                }
+            }
+            throw mismatch();
+        }
+
+        void end() throws SQLException {
+            if (at != value.length()) throw mismatch();
+        }
+
+        SQLException mismatch() {
+            return new SQLException("'" + value + "' does not match the date format " + model);
+        }
     }
 
     static boolean isNumberModel(String model) {

@@ -427,7 +427,7 @@ It covers most of what the Oracle modes of H2 and HSQLDB add:
 - Sequences with `NEXTVAL`/`CURRVAL`, also as column defaults (kept in an `oracle_sequences` table).
 - `VARCHAR2(n)` limits, `LONG`, `LONG RAW`, `ENABLE`/`DISABLE` after `NOT NULL`.
 - Date format models (`YYYY`, `YY`, `MM`, `MON`, `MONTH`, `DD`, `DDD`, `DY`, `DAY`, `HH24`, `HH12`, `MI`,
-  `SS`, `FF`, `AM`, `FM`, `TZH:TZM`) and simple number models (`9`, `0`, `,`, `.`, `$`, `FM`).
+  `SS`, `FF`, `AM`, `FM`, `TZH:TZM`; any punctuation matches any other when parsing) and simple number models (`9`, `0`, `,`, `.`, `$`, `FM`).
 
 Functions: `ADD_MONTHS`, `ASCII`, `ASCIISTR`, `BITAND`, `CHR`, `CONCAT`, `DBTIMEZONE`, `DECODE`, `EXTRACT`,
 `GREATEST`, `HEXTORAW`, `INITCAP`, `INSTR`, `LAST_DAY`, `LEAST`, `LISTAGG`, `LPAD`, `MEDIAN`,

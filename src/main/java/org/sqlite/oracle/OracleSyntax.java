@@ -96,8 +96,14 @@ final class OracleSyntax {
         for (int i : top) {
             if (i > where && up(c, i).equals("OR")) ok = false;
         }
-        // moving a plain ? would change the parameter order
-        if (n.equals("?") && c.subList(r + 3, end).contains("?")) ok = false;
+        // moving a ? must not renumber the parameters that follow it; only ?NNN keeps its number
+        if (n.startsWith("?")) {
+            for (String later : c.subList(r + 3, end)) {
+                if (later.matches("[:@$?].*") && (n.equals("?") || !later.matches("\\?\\d+"))) {
+                    ok = false;
+                }
+            }
+        }
         if (!ok) throw refuse();
         String count = c.get(r + 2);
         if (operator.equals("<")) count = "max ( 0 , " + count + " - 1 )";
@@ -156,7 +162,7 @@ final class OracleSyntax {
                 throw OracleMode.unsupported("ALTER TABLE MODIFY, recreate the table instead");
             }
             if (w.equals("ENABLE") || w.equals("DISABLE")) {
-                boolean off = w.equals("DISABLE") || up(c, i + 1).equals("NOVALIDATE");
+                boolean off = w.equals("DISABLE"); // ENABLE NOVALIDATE still checks new rows
                 int to = i + 1;
                 if (up(c, to).equals("VALIDATE") || up(c, to).equals("NOVALIDATE")) to++;
                 int from = i;

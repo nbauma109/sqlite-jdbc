@@ -43,15 +43,15 @@ final class OracleExtras {
                 strict(
                         a -> {
                             String s = a[0].toString();
+                            long length = s.codePointCount(0, s.length());
                             long start = num(a[1]);
-                            long from = start > 0 ? start - 1 : start == 0 ? 0 : s.length() + start;
-                            if (from < 0 || from >= s.length()) return null;
-                            long len = a.length == 3 ? num(a[2]) : s.length();
-                            return len < 1
-                                    ? null
-                                    : s.substring(
-                                            (int) from,
-                                            (int) (from + Math.min(len, s.length() - from)));
+                            long from = start > 0 ? start - 1 : start == 0 ? 0 : length + start;
+                            if (from < 0 || from >= length) return null;
+                            long len = a.length == 3 ? num(a[2]) : length;
+                            if (len < 1) return null;
+                            int begin = s.offsetByCodePoints(0, (int) from);
+                            int count = (int) Math.min(len, length - from);
+                            return s.substring(begin, s.offsetByCodePoints(begin, count));
                         }));
         add(
                 c,
@@ -64,11 +64,14 @@ final class OracleExtras {
                             long start = a.length > 2 ? num(a[2]) : 1,
                                     nth = a.length > 3 ? num(a[3]) : 1;
                             if (start == 0 || nth < 1) return 0L;
-                            int at = (int) (start > 0 ? start - 1 : s.length() + start);
+                            long length = s.codePointCount(0, s.length());
+                            long first = start > 0 ? start - 1 : length + start;
+                            if (first < 0 || first >= length) return 0L;
+                            int at = s.offsetByCodePoints(0, (int) first);
                             while (at >= 0 && at < s.length()) {
                                 at = start > 0 ? s.indexOf(find, at) : s.lastIndexOf(find, at);
                                 if (at < 0) break;
-                                if (--nth == 0) return at + 1L;
+                                if (--nth == 0) return s.codePointCount(0, at) + 1L;
                                 at += start > 0 ? 1 : -1;
                             }
                             return 0L;
@@ -135,6 +138,7 @@ final class OracleExtras {
                         a ->
                                 OracleFormats.store(
                                         OracleMode.date(a[0])
+                                                .withNano(0) // Oracle returns a DATE
                                                 .with(TemporalAdjusters.lastDayOfMonth()))));
         add(
                 c,
@@ -147,7 +151,9 @@ final class OracleExtras {
                             for (DayOfWeek d : DayOfWeek.values()) {
                                 if (d.name().startsWith(day.substring(0, 3))) {
                                     return OracleFormats.store(
-                                            OracleMode.date(a[0]).with(TemporalAdjusters.next(d)));
+                                            OracleMode.date(a[0])
+                                                    .withNano(0)
+                                                    .with(TemporalAdjusters.next(d)));
                                 }
                             }
                             throw new SQLException("NEXT_DAY: unknown day " + day);

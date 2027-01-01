@@ -272,7 +272,7 @@ public class OracleModeTest {
             eq(c, "SELECT UNISTR('a\\00E9') FROM dual", "a\u00e9");
             eq(c, "SELECT NANVL(2, 0) FROM dual", "2");
             eq(c, "SELECT WIDTH_BUCKET(5, 0, 10, 5) FROM dual", "3");
-            eq(c, "SELECT MEDIAN(n) FROM t", "2.0");
+            eq(c, "SELECT MEDIAN(n) FROM t", "2");
             eq(c, "SELECT REGEXP_LIKE('ABC', 'abc', 'i') FROM dual", "1");
             eq(c, "SELECT REGEXP_SUBSTR('a1b22', '[0-9]+', 1, 2) FROM dual", "22");
             eq(c, "SELECT REGEXP_INSTR('a1b22', '[0-9]+', 1, 2) FROM dual", "4");
@@ -337,6 +337,87 @@ public class OracleModeTest {
                     check(false, "read-only result set updated");
                 } catch (SQLException expected) {
                     // the driver's own refusal, not a ClassCastException
+                }
+            }
+        }
+    }
+
+    static void fails(Connection c, String sql) {
+        try (Statement s = c.createStatement()) {
+            s.execute(sql);
+            check(false, "accepted: " + sql);
+        } catch (SQLException expected) {
+            // an ordinary SQL error
+        }
+    }
+
+    @Test
+    public void secondReview() throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite::memory:?oracle_mode=true");
+                Statement s = c.createStatement()) {
+            eq(c, "SELECT TO_DATE('2027/03/05', 'YYYY-MM-DD') FROM dual", "2027-03-05 00:00:00");
+            eq(
+                    c,
+                    "SELECT TO_DATE(TO_CHAR(TO_DATE('2027-03-05','YYYY-MM-DD'), 'DD MONTH-YYYY'),"
+                            + " 'DD MONTH-YYYY') FROM dual",
+                    "2027-03-05 00:00:00");
+            eq(c, "SELECT TO_DATE('20270305', 'YYYYMMDD') FROM dual", "2027-03-05 00:00:00");
+            eq(c, "SELECT TO_DATE('2027 064', 'YYYY DDD') FROM dual", "2027-03-05 00:00:00");
+            fails(c, "SELECT TO_DATE('2027-02-30', 'YYYY-MM-DD') FROM dual");
+            eq(
+                    c,
+                    "SELECT LAST_DAY(TO_TIMESTAMP('2027-02-10 10:00:00.25',"
+                            + " 'YYYY-MM-DD HH24:MI:SS.FF')) FROM dual",
+                    "2027-02-28 10:00:00");
+            String face = "\uD83D\uDE00";
+            eq(c, "SELECT REGEXP_INSTR('" + face + "a', 'a') FROM dual", "2");
+            eq(c, "SELECT REGEXP_SUBSTR('" + face + "ab', '.', 2) FROM dual", "a");
+            eq(c, "SELECT SUBSTR('" + face + "ab', 2, 1) FROM dual", "a");
+            eq(c, "SELECT INSTR('" + face + "a', 'a') FROM dual", "2");
+            eq(c, "SELECT NANVL(1, NULL) FROM dual", "1");
+            fails(c, "SELECT WIDTH_BUCKET(5, 0, 10, 2.5) FROM dual");
+            fails(c, "MERGE INTO");
+            fails(c, "MERGE INTO t USING dual ON");
+
+            s.execute("CREATE TABLE m(id NUMBER, n NUMBER NOT NULL ENABLE NOVALIDATE)");
+            fails(c, "INSERT INTO m VALUES (1, NULL)");
+            s.execute("INSERT INTO m VALUES (1, 9007199254740993)");
+            eq(c, "SELECT MEDIAN(n) FROM m", "9007199254740993");
+            fails(c, "SELECT id FROM m WHERE ROWNUM <= ?1 AND id > ?");
+
+            s.execute("CREATE TABLE w(k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID");
+            String merge =
+                    "MERGE INTO w USING (SELECT ? AS k FROM dual) s ON (w.k = s.k)"
+                            + " WHEN MATCHED THEN UPDATE SET v = ? || '?99'"
+                            + " WHEN NOT MATCHED THEN INSERT (k, v) VALUES (s.k, 'new')";
+            try (PreparedStatement p = c.prepareStatement(merge)) {
+                check(p.getParameterMetaData().getParameterCount() == 2, "parameter count");
+                p.setString(1, "a");
+                p.setString(2, "b");
+                p.addBatch();
+                p.setString(1, "c");
+                p.executeBatch();
+                p.executeUpdate(); // uses the values set after addBatch
+                eq(c, "SELECT k FROM w ORDER BY k", "a,c");
+                p.setString(1, "a");
+                p.executeUpdate();
+                eq(c, "SELECT v FROM w WHERE k = 'a'", "b?99");
+            }
+            String insert =
+                    "MERGE INTO w USING (SELECT ? AS k, ? AS v FROM dual) s ON (w.k = s.k)"
+                            + " WHEN NOT MATCHED THEN INSERT (k, v) VALUES (s.k, s.v)";
+            try (PreparedStatement p = c.prepareStatement(insert)) {
+                p.setString(1, "d");
+                p.setString(2, "ok");
+                p.addBatch();
+                p.setString(1, "e");
+                p.setString(2, null);
+                p.addBatch();
+                try {
+                    p.executeBatch();
+                    check(false, "NULL accepted");
+                } catch (BatchUpdateException e) {
+                    check(e.getUpdateCounts().length == 1, "completed entries");
                 }
             }
         }
