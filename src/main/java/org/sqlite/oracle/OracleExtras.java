@@ -7,14 +7,9 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAdjusters;
 import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Sequences and the larger set of Oracle functions. */
 final class OracleExtras {
-
-    private static final DateTimeFormatter STORED =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     static void register(Connection c) throws SQLException {
         sequences(c);
@@ -121,12 +116,6 @@ final class OracleExtras {
         add(c, "REMAINDER", 2, 2, strict(a -> Math.IEEEremainder(dbl(a[0]), dbl(a[1]))));
         add(
                 c,
-                "SYS_GUID",
-                0,
-                0,
-                a -> UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT));
-        add(
-                c,
                 "GREATEST",
                 1,
                 255,
@@ -139,47 +128,14 @@ final class OracleExtras {
                 strict(a -> Arrays.stream(sameType(a)).min(OracleExtras::compare).get()));
         add(
                 c,
-                "REGEXP_LIKE",
-                2,
-                2,
-                strict(a -> regex(a[1]).matcher(a[0].toString()).find() ? 1L : 0L));
-        add(
-                c,
-                "REGEXP_REPLACE",
-                2,
-                3,
-                a ->
-                        a[0] == null || a[1] == null
-                                ? a[0]
-                                : regex(a[1])
-                                        .matcher(a[0].toString())
-                                        .replaceAll(
-                                                a.length < 3 || a[2] == null
-                                                        ? ""
-                                                        : a[2].toString()
-                                                                .replace("$", "\\$")
-                                                                .replaceAll("\\\\(\\d)", "\\$$1")));
-        add(
-                c,
-                "REGEXP_SUBSTR",
-                2,
-                2,
-                strict(
-                        a -> {
-                            Matcher m = regex(a[1]).matcher(a[0].toString());
-                            return m.find() ? m.group() : null;
-                        }));
-        add(c, "REGEXP_COUNT", 2, 2, strict(a -> count(regex(a[1]).matcher(a[0].toString()))));
-        add(
-                c,
                 "LAST_DAY",
                 1,
                 1,
                 strict(
                         a ->
-                                OracleMode.date(a[0])
-                                        .with(TemporalAdjusters.lastDayOfMonth())
-                                        .format(STORED)));
+                                OracleFormats.store(
+                                        OracleMode.date(a[0])
+                                                .with(TemporalAdjusters.lastDayOfMonth()))));
         add(
                 c,
                 "NEXT_DAY",
@@ -190,9 +146,8 @@ final class OracleExtras {
                             String day = a[1].toString().toUpperCase(Locale.ROOT);
                             for (DayOfWeek d : DayOfWeek.values()) {
                                 if (d.name().startsWith(day.substring(0, 3))) {
-                                    return OracleMode.date(a[0])
-                                            .with(TemporalAdjusters.next(d))
-                                            .format(STORED);
+                                    return OracleFormats.store(
+                                            OracleMode.date(a[0]).with(TemporalAdjusters.next(d)));
                                 }
                             }
                             throw new SQLException("NEXT_DAY: unknown day " + day);
@@ -242,19 +197,13 @@ final class OracleExtras {
                             String unit =
                                     a.length == 2 ? a[1].toString().toUpperCase(Locale.ROOT) : "DD";
                             LocalDateTime day = d.toLocalDate().atStartOfDay();
-                            if (unit.equals("DD")) return day.format(STORED);
+                            if (unit.equals("DD")) return OracleFormats.store(day);
                             if (unit.equals("MM") || unit.equals("MONTH"))
-                                return day.withDayOfMonth(1).format(STORED);
+                                return OracleFormats.store(day.withDayOfMonth(1));
                             if (unit.equals("YYYY") || unit.equals("YEAR"))
-                                return day.withDayOfYear(1).format(STORED);
+                                return OracleFormats.store(day.withDayOfYear(1));
                             throw OracleMode.unsupported("TRUNC unit " + unit);
                         }));
-    }
-
-    private static long count(Matcher m) {
-        long n = 0;
-        while (m.find()) n++;
-        return n;
     }
 
     private static void sequences(Connection c) throws SQLException {
@@ -311,9 +260,7 @@ final class OracleExtras {
 
     private static String text(Object o) {
         if (o instanceof byte[]) { // RAW to text, as in Oracle
-            StringBuilder hex = new StringBuilder();
-            for (byte b : (byte[]) o) hex.append(String.format("%02X", b & 0xff));
-            return hex.toString();
+            return OracleMore.hex((byte[]) o);
         }
         return o == null ? "" : o.toString();
     }
@@ -324,10 +271,6 @@ final class OracleExtras {
 
     private static double dbl(Object o) {
         return o instanceof Number ? ((Number) o).doubleValue() : Double.parseDouble(o.toString());
-    }
-
-    private static Pattern regex(Object o) {
-        return Pattern.compile(o.toString());
     }
 
     private static Object[] sameType(Object[] a) {

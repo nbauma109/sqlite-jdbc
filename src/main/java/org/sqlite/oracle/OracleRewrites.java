@@ -21,9 +21,17 @@ final class OracleRewrites {
         sysdateArithmetic(c);
         extract(c);
         listagg(c);
+        OracleSyntax.nullOrdering(c);
         fetchFirst(c);
-        if (is(c, 0, "CREATE") || is(c, 0, "ALTER")) lengthChecks(c);
+        boolean ddl = is(c, 0, "CREATE") || is(c, 0, "ALTER");
+        if (ddl) {
+            OracleSyntax.ddl(c);
+            lengthChecks(c);
+            OracleSyntax.defaults(c);
+        }
         concat(c);
+        OracleSyntax.rownum(c);
+        OracleSyntax.quoteHashNames(c);
         return String.join(" ", c);
     }
 

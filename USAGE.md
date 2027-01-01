@@ -417,15 +417,27 @@ Collation.destroy(conn, "REVERSE");
 
 Add `oracle_mode=true` to the URL: `jdbc:sqlite:app.db?oracle_mode=true`. It is meant for tests.
 
-Supported: `DUAL`, `SYSDATE`, `MINUS`, sequences (kept in an `oracle_sequences` table), `''` as `NULL`,
-`VARCHAR2(n)` limits, `FETCH FIRST`, `LISTAGG`, simple `ROWNUM`.
+It covers most of what the Oracle modes of H2 and HSQLDB add:
 
-Functions: `ADD_MONTHS`, `ASCII`, `BITAND`, `CHR`, `CONCAT`, `DECODE`, `EXTRACT`, `GREATEST`, `INITCAP`,
-`INSTR`, `LAST_DAY`, `LEAST`, `LPAD`, `MONTHS_BETWEEN`, `NEXT_DAY`, `NVL`, `NVL2`, `REGEXP_COUNT`,
-`REGEXP_LIKE`, `REGEXP_REPLACE`, `REGEXP_SUBSTR`, `REMAINDER`, `REVERSE`, `RPAD`, `SUBSTR`, `SYS_GUID`,
-`TO_CHAR`, `TO_DATE`, `TO_NUMBER`, `TRANSLATE`, `TRUNC`.
+- `DUAL`, `SYSDATE`, `SYSTIMESTAMP`, `MINUS`, `''` as `NULL`, `#` in names.
+- `NULL` sorts as the largest value in `ORDER BY`.
+- `ROWNUM` as a select-list column or a "first n rows" condition (`<`, `<=`, `= 1`), `FETCH FIRST`.
+- `MERGE` with `UPDATE` and `INSERT` branches, each with an optional `WHERE`. It runs as separate
+  statements inside a savepoint. Use `prepareStatement`, `execute` or `executeUpdate`.
+- Sequences with `NEXTVAL`/`CURRVAL`, also as column defaults (kept in an `oracle_sequences` table).
+- `VARCHAR2(n)` limits, `LONG`, `LONG RAW`, `ENABLE`/`DISABLE` after `NOT NULL`.
+- Date format models (`YYYY`, `YY`, `MM`, `MON`, `MONTH`, `DD`, `DDD`, `DY`, `DAY`, `HH24`, `HH12`, `MI`,
+  `SS`, `FF`, `AM`, `FM`, `TZH:TZM`) and simple number models (`9`, `0`, `,`, `.`, `$`, `FM`).
+
+Functions: `ADD_MONTHS`, `ASCII`, `ASCIISTR`, `BITAND`, `CHR`, `CONCAT`, `DBTIMEZONE`, `DECODE`, `EXTRACT`,
+`GREATEST`, `HEXTORAW`, `INITCAP`, `INSTR`, `LAST_DAY`, `LEAST`, `LISTAGG`, `LPAD`, `MEDIAN`,
+`MONTHS_BETWEEN`, `NANVL`, `NEXT_DAY`, `NVL`, `NVL2`, `RAWTOHEX`, `REGEXP_COUNT`, `REGEXP_INSTR`,
+`REGEXP_LIKE`, `REGEXP_REPLACE`, `REGEXP_SUBSTR`, `REMAINDER`, `REVERSE`, `RPAD`, `SESSIONTIMEZONE`,
+`SUBSTR`, `SYS_GUID` (16 bytes), `TO_CHAR`, `TO_DATE`, `TO_NUMBER`, `TO_TIMESTAMP`, `TO_TIMESTAMP_TZ`,
+`TRANSLATE`, `TRUNC`, `UNISTR`, `WIDTH_BUCKET`.
 
 Unlike in Oracle, a rollback also rewinds sequences, so `NEXTVAL` can return the same value again.
 
-Not supported: `(+)` joins, `CONNECT BY`, `MERGE`, PL/SQL, `SQLiteDataSource`.
-Integer division and `NULL` ordering still behave as in SQLite.
+Not supported: `ALTER TABLE ... MODIFY`, `DELETE` inside `MERGE`, interval types and `NUMTODSINTERVAL` /
+`NUMTOYMINTERVAL`, `(+)` joins, `CONNECT BY`, PL/SQL, `SQLiteDataSource`.
+Integer division still behaves as in SQLite.

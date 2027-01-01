@@ -1,0 +1,381 @@
+package org.sqlite.oracle;
+
+import java.io.InputStream;
+import java.io.Reader;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.*;
+import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * MERGE is run as up to three statements inside a savepoint: a check for ambiguous matches, an
+ * UPDATE of the matched rows and an INSERT of the others.
+ */
+final class OracleMerge {
+
+    private static final Pattern NUMBERED = Pattern.compile("\\?(\\d+)");
+
+    final String check;
+    final List<String> changes = new ArrayList<>();
+
+    static boolean isMerge(String sql) {
+        List<String> c = words(sql);
+        return c.size() > 1
+                && c.get(0).equalsIgnoreCase("MERGE")
+                && c.get(1).equalsIgnoreCase("INTO");
+    }
+
+    private static List<String> words(String sql) {
+        List<String> c = OracleMode.tokens(sql);
+        c.removeIf(x -> x.trim().isEmpty() || x.startsWith("--") || x.startsWith("/*"));
+        return c;
+    }
+
+    OracleMerge(String sql) throws SQLException {
+        List<String> c = words(sql);
+        if (!c.isEmpty() && c.get(c.size() - 1).equals(";")) c.remove(c.size() - 1);
+        int parameter = 0;
+        for (int i = 0; i < c.size(); i++) {
+            if (c.get(i).equals("?")) c.set(i, "?" + ++parameter);
+        }
+
+        int using = find(c, 2, "USING");
+        String target = c.get(2);
+        int i = 3;
+        while (i < using && c.get(i).equals(".")) {
+            target += "." + c.get(i + 1);
+            i += 2;
+        }
+        String alias = c.get(using - 1); // the name itself when there is no alias
+        int on = find(c, using, "ON");
+        String source = join(c, using + 1, on);
+        int open = on + 1;
+        if (!c.get(open).equals("(")) throw fail();
+        int close = closing(c, open);
+        String condition = join(c, open, close + 1);
+
+        String update = null, insert = null;
+        String first = null;
+        for (int w = close + 1; w < c.size(); ) {
+            int next = nextWhen(c, w + 1);
+            if (is(c, w, "WHEN") && is(c, w + 1, "MATCHED") && is(c, w + 2, "THEN")) {
+                if (!is(c, w + 3, "UPDATE") || !is(c, w + 4, "SET")) throw fail();
+                if (top(c, w + 5, next, "DELETE") >= 0) {
+                    throw OracleMode.unsupported("DELETE in MERGE");
+                }
+                int where = top(c, w + 5, next, "WHERE");
+                List<String> set = new ArrayList<>(c.subList(w + 5, where < 0 ? next : where));
+                unqualify(set);
+                update =
+                        "UPDATE "
+                                + target
+                                + " AS "
+                                + alias
+                                + " SET "
+                                + String.join(" ", set)
+                                + " FROM "
+                                + source
+                                + " WHERE "
+                                + condition
+                                + (where < 0 ? "" : " AND ( " + join(c, where + 1, next) + " )");
+            } else if (is(c, w, "WHEN")
+                    && is(c, w + 1, "NOT")
+                    && is(c, w + 2, "MATCHED")
+                    && is(c, w + 3, "THEN")
+                    && is(c, w + 4, "INSERT")) {
+                int columns = w + 5;
+                int afterColumns = c.get(columns).equals("(") ? closing(c, columns) + 1 : columns;
+                if (!is(c, afterColumns, "VALUES")) throw fail();
+                int values = afterColumns + 1;
+                int end = closing(c, values);
+                List<String> names = new ArrayList<>(c.subList(columns, afterColumns));
+                unqualify(names);
+                String where = "";
+                if (is(c, end + 1, "WHERE")) where = " AND ( " + join(c, end + 2, next) + " )";
+                else if (end + 1 != next) throw fail();
+                insert =
+                        "INSERT INTO "
+                                + target
+                                + " "
+                                + String.join(" ", names)
+                                + " SELECT "
+                                + join(c, values + 1, end)
+                                + " FROM "
+                                + source
+                                + " WHERE NOT EXISTS ( SELECT 1 FROM "
+                                + target
+                                + " AS "
+                                + alias
+                                + " WHERE "
+                                + condition
+                                + " )"
+                                + where;
+            } else {
+                throw fail();
+            }
+            w = next;
+        }
+        if (update != null) changes.add(OracleMode.translate(update));
+        if (insert != null) changes.add(OracleMode.translate(insert));
+        if (changes.isEmpty()) throw fail();
+        check =
+                update == null
+                        ? null
+                        : OracleMode.translate(
+                                "SELECT 1 FROM "
+                                        + target
+                                        + " AS "
+                                        + alias
+                                        + " , "
+                                        + source
+                                        + " WHERE "
+                                        + condition
+                                        + " GROUP BY "
+                                        + alias
+                                        + " . rowid HAVING count ( * ) > 1");
+    }
+
+    private static SQLException fail() {
+        return OracleMode.unsupported("this MERGE statement");
+    }
+
+    private static boolean is(List<String> c, int i, String word) {
+        return i < c.size() && c.get(i).equalsIgnoreCase(word);
+    }
+
+    private static String join(List<String> c, int from, int to) {
+        return String.join(" ", c.subList(from, to));
+    }
+
+    private static int closing(List<String> c, int open) throws SQLException {
+        int depth = 0;
+        for (int i = open; i < c.size(); i++) {
+            if (c.get(i).equals("(")) depth++;
+            if (c.get(i).equals(")") && --depth == 0) return i;
+        }
+        throw fail();
+    }
+
+    /** The first occurrence of the word outside parentheses and CASE, or -1. */
+    private static int top(List<String> c, int from, int to, String word) {
+        int depth = 0;
+        for (int i = from; i < to; i++) {
+            if (c.get(i).equals("(") || is(c, i, "CASE")) depth++;
+            else if (c.get(i).equals(")") || is(c, i, "END")) depth--;
+            else if (depth == 0 && is(c, i, word)) return i;
+        }
+        return -1;
+    }
+
+    private static int find(List<String> c, int from, String word) throws SQLException {
+        int i = top(c, from, c.size(), word);
+        if (i < 0) throw fail();
+        return i;
+    }
+
+    private static int nextWhen(List<String> c, int from) {
+        int i = top(c, from, c.size(), "WHEN");
+        return i < 0 ? c.size() : i;
+    }
+
+    /** SQLite does not allow "alias.column" as the column being written. */
+    private static void unqualify(List<String> list) {
+        int depth = 0;
+        for (int i = 0; i + 2 < list.size(); i++) {
+            String w = list.get(i);
+            if (w.equals("(")) depth++;
+            if (w.equals(")")) depth--;
+            boolean start = i == 0 || list.get(i - 1).equals(",") || list.get(i - 1).equals("(");
+            boolean column =
+                    start
+                            && list.get(i + 1).equals(".")
+                            && (depth == 0 && i + 3 < list.size() && list.get(i + 3).equals("=")
+                                    || depth == 1 && list.get(0).equals("("));
+            if (column) list.subList(i, i + 2).clear();
+        }
+    }
+
+    /* ---------- execution ---------- */
+
+    private static int parameters(String sql) {
+        Matcher m = NUMBERED.matcher(sql);
+        int max = 0;
+        while (m.find()) max = Math.max(max, Integer.parseInt(m.group(1)));
+        return max;
+    }
+
+    /** A PreparedStatement that binds and runs all the parts of the MERGE. */
+    static PreparedStatement prepare(Connection raw, Object wrapper, String sql)
+            throws SQLException {
+        OracleMerge merge = new OracleMerge(sql);
+        List<String> parts = new ArrayList<>(merge.changes);
+        if (merge.check != null) parts.add(0, merge.check);
+        List<PreparedStatement> statements = new ArrayList<>();
+        List<Integer> counts = new ArrayList<>();
+        try {
+            for (String part : parts) {
+                statements.add(raw.prepareStatement(part));
+                counts.add(parameters(part));
+            }
+        } catch (SQLException e) {
+            for (PreparedStatement p : statements) p.close();
+            throw e;
+        }
+        Handler h = new Handler(raw, wrapper, statements, counts, merge.check != null);
+        return (PreparedStatement)
+                Proxy.newProxyInstance(
+                        PreparedStatement.class.getClassLoader(),
+                        new Class<?>[] {PreparedStatement.class},
+                        h);
+    }
+
+    private static final class Handler implements InvocationHandler {
+        private final Connection raw;
+        private final Object wrapper;
+        private final List<PreparedStatement> statements;
+        private final List<Integer> counts;
+        private final boolean checked;
+        private final Map<Integer, Object[]> bound = new TreeMap<>();
+        private final List<Map<Integer, Object[]>> batch = new ArrayList<>();
+        private long updated = -1;
+
+        Handler(
+                Connection raw,
+                Object wrapper,
+                List<PreparedStatement> statements,
+                List<Integer> counts,
+                boolean checked) {
+            this.raw = raw;
+            this.wrapper = wrapper;
+            this.statements = statements;
+            this.counts = counts;
+            this.checked = checked;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            String name = method.getName();
+            if (name.startsWith("set") && args.length >= 2 && args[0] instanceof Integer) {
+                bind(method, args);
+                return null;
+            }
+            switch (name) {
+                case "executeUpdate":
+                    return (int) run();
+                case "executeLargeUpdate":
+                    return run();
+                case "execute":
+                    run();
+                    return false;
+                case "getUpdateCount":
+                    return (int) updated;
+                case "getLargeUpdateCount":
+                    return updated;
+                case "getResultSet":
+                    return null;
+                case "getMoreResults":
+                    updated = -1;
+                    return false;
+                case "getConnection":
+                    return wrapper;
+                case "executeQuery":
+                    throw new SQLException("MERGE does not return a result set");
+                case "addBatch":
+                    batch.add(new TreeMap<>(bound));
+                    return null;
+                case "clearBatch":
+                    batch.clear();
+                    return null;
+                case "executeBatch":
+                    return executeBatch();
+                case "executeLargeBatch":
+                    return Arrays.stream(executeBatch()).asLongStream().toArray();
+                case "clearParameters":
+                    bound.clear();
+                    for (PreparedStatement p : statements) p.clearParameters();
+                    return null;
+                case "close":
+                    for (PreparedStatement p : statements) p.close();
+                    return null;
+                case "hashCode":
+                    return System.identityHashCode(proxy);
+                case "equals":
+                    return proxy == args[0];
+                default:
+                    return call(statements.get(0), method, args);
+            }
+        }
+
+        private void bind(Method method, Object[] args) throws Throwable {
+            Object[] values = args.clone();
+            if (values[1] instanceof InputStream || values[1] instanceof Reader) {
+                throw OracleMode.unsupported("stream parameters in MERGE");
+            }
+            if ("".equals(values[1])) values[1] = null; // Oracle: '' is NULL
+            int index = (Integer) values[0];
+            boolean used = false;
+            for (int i = 0; i < statements.size(); i++) {
+                if (index <= counts.get(i)) {
+                    call(statements.get(i), method, values);
+                    used = true;
+                }
+            }
+            if (!used) throw new SQLException("Parameter index out of range: " + index);
+            bound.put(index, new Object[] {method, values});
+        }
+
+        private static Object call(Object target, Method method, Object[] args) throws Throwable {
+            try {
+                return method.invoke(target, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+        }
+
+        private int[] executeBatch() throws Throwable {
+            int[] results = new int[batch.size()];
+            try {
+                for (int i = 0; i < results.length; i++) {
+                    bound.clear();
+                    for (PreparedStatement p : statements) p.clearParameters();
+                    for (Object[] b : batch.get(i).values()) {
+                        bind((Method) b[0], (Object[]) b[1]);
+                    }
+                    results[i] = (int) run();
+                }
+            } finally {
+                batch.clear();
+            }
+            return results;
+        }
+
+        private long run() throws SQLException {
+            try (Statement s = raw.createStatement()) {
+                s.execute("SAVEPOINT ora_merge");
+                boolean done = false;
+                try {
+                    int i = 0;
+                    if (checked) {
+                        try (ResultSet r = statements.get(i++).executeQuery()) {
+                            if (r.next()) {
+                                throw new SQLException(
+                                        "ORA-30926: several source rows match one target row");
+                            }
+                        }
+                    }
+                    long total = 0;
+                    for (; i < statements.size(); i++) total += statements.get(i).executeUpdate();
+                    done = true;
+                    return updated = total;
+                } finally {
+                    if (!done) s.execute("ROLLBACK TO ora_merge");
+                    s.execute("RELEASE ora_merge");
+                }
+            }
+        }
+    }
+}

@@ -173,6 +173,135 @@ public class OracleModeTest {
     }
 
     @Test
+    public void h2AndHsqldbFeatures(@org.junit.jupiter.api.io.TempDir java.io.File dir)
+            throws Exception {
+        String url = "jdbc:sqlite:" + new java.io.File(dir, "f.db").getAbsolutePath();
+        try (Connection c = DriverManager.getConnection(url + "?oracle_mode=true");
+                Statement s = c.createStatement()) {
+            s.execute("CREATE SEQUENCE ids");
+            s.execute(
+                    "CREATE TABLE t(id NUMBER DEFAULT ids.NEXTVAL PRIMARY KEY, n NUMBER,"
+                            + " a# VARCHAR2(10) NOT NULL DISABLE, note LONG, g RAW(16) DEFAULT"
+                            + " SYS_GUID(), d DATE DEFAULT SYSDATE NOT NULL ENABLE)");
+            s.execute("INSERT INTO t(n, a#, note) VALUES (3, 'c', '007')");
+            s.execute("INSERT INTO t(n, a#) VALUES (NULL, NULL)");
+            s.execute("INSERT INTO t(n, a#) VALUES (1, 'a')");
+            eq(c, "SELECT note FROM t WHERE id = 1", "007");
+            eq(c, "SELECT a# FROM t WHERE id = 1", "c");
+            eq(c, "SELECT length(g) FROM t WHERE id = 1", "16");
+
+            // NULL is the largest value
+            eq(c, "SELECT id FROM t ORDER BY n", "3,1,2");
+            eq(c, "SELECT id FROM t ORDER BY n DESC", "2,1,3");
+            eq(c, "SELECT id FROM t ORDER BY n NULLS FIRST, id", "2,3,1");
+            eq(c, "SELECT id FROM (SELECT id FROM t ORDER BY n DESC, id)", "2,1,3");
+
+            // ROWNUM
+            eq(c, "SELECT id FROM t WHERE ROWNUM = 1", "1");
+            eq(c, "SELECT ROWNUM FROM t", "1,2,3");
+            eq(c, "SELECT id FROM t WHERE ROWNUM <= 2 AND id > 1", "2,3");
+            String page =
+                    "SELECT id FROM (SELECT x.*, ROWNUM rn FROM (SELECT id FROM t ORDER BY id DESC)"
+                            + " x WHERE ROWNUM <= ?) WHERE rn > ?";
+            try (PreparedStatement p = c.prepareStatement(page)) {
+                p.setInt(1, 3);
+                p.setInt(2, 1);
+                ResultSet r = p.executeQuery();
+                check(r.next() && r.getInt(1) == 2, "page start");
+                check(r.next() && r.getInt(1) == 1, "page end");
+                check(!r.next(), "page size");
+            }
+            refused(c, "DELETE FROM t WHERE ROWNUM <= 1");
+            refused(c, "SELECT id FROM t WHERE id = 1 OR ROWNUM <= 1");
+            refused(c, "ALTER TABLE t MODIFY n VARCHAR2(3)");
+
+            // MERGE
+            s.execute("CREATE TABLE target(k NUMBER PRIMARY KEY, v VARCHAR2(20))");
+            s.execute("INSERT INTO target VALUES (1, 'old')");
+            String merge =
+                    "MERGE INTO target t USING (SELECT ? AS k, ? AS v FROM dual) s ON (t.k = s.k)"
+                            + " WHEN MATCHED THEN UPDATE SET t.v = s.v || '!'"
+                            + " WHEN NOT MATCHED THEN INSERT (k, v) VALUES (s.k, s.v)";
+            try (PreparedStatement p = c.prepareStatement(merge)) {
+                p.setInt(1, 1);
+                p.setString(2, "new");
+                check(p.executeUpdate() == 1, "merge update count");
+                p.setInt(1, 2);
+                p.addBatch();
+                p.setInt(1, 3);
+                p.setString(2, "");
+                p.addBatch();
+                int[] counts = p.executeBatch();
+                check(counts.length == 2 && counts[0] == 1 && counts[1] == 1, "merge batch");
+            }
+            eq(c, "SELECT k || ':' || v FROM target ORDER BY k", "1:new!,2:new,3:");
+            int merged =
+                    s.executeUpdate(
+                            "MERGE INTO target USING t ON (target.k = t.id)"
+                                    + " WHEN MATCHED THEN UPDATE SET v = t.a# WHERE t.n > 0"
+                                    + " WHEN NOT MATCHED THEN INSERT VALUES (t.id, t.a#)");
+            check(merged == 2, "merge count " + merged);
+            eq(c, "SELECT v FROM target WHERE k = 1", "c");
+            check(
+                    !s.execute(
+                            "MERGE INTO target USING dual ON (k = 9) WHEN NOT MATCHED THEN"
+                                    + " INSERT (k) VALUES (9)"),
+                    "execute");
+            check(s.getUpdateCount() == 1, "update count after execute");
+            c.setAutoCommit(false);
+            try {
+                s.execute(
+                        "MERGE INTO target USING (SELECT 1 AS k FROM dual UNION ALL SELECT 1 FROM"
+                                + " dual) s ON (target.k = s.k)"
+                                + " WHEN MATCHED THEN UPDATE SET v = 'x'");
+                check(false, "ambiguous merge");
+            } catch (SQLException e) {
+                check(e.getMessage().contains("ORA-30926"), e.getMessage());
+            }
+            s.executeUpdate(
+                    "MERGE INTO target USING dual ON (k = 10)"
+                            + " WHEN NOT MATCHED THEN INSERT (k) VALUES (10)");
+            c.rollback();
+            c.setAutoCommit(true);
+            eq(c, "SELECT COUNT(*) FROM target WHERE k = 10", "0");
+
+            // functions
+            eq(c, "SELECT RAWTOHEX(HEXTORAW('0aFF')) FROM dual", "0AFF");
+            eq(c, "SELECT RAWTOHEX('AB') FROM dual", "4142");
+            eq(c, "SELECT ASCIISTR('a\u00e9') FROM dual", "a\\00E9");
+            eq(c, "SELECT UNISTR('a\\00E9') FROM dual", "a\u00e9");
+            eq(c, "SELECT NANVL(2, 0) FROM dual", "2");
+            eq(c, "SELECT WIDTH_BUCKET(5, 0, 10, 5) FROM dual", "3");
+            eq(c, "SELECT MEDIAN(n) FROM t", "2.0");
+            eq(c, "SELECT REGEXP_LIKE('ABC', 'abc', 'i') FROM dual", "1");
+            eq(c, "SELECT REGEXP_SUBSTR('a1b22', '[0-9]+', 1, 2) FROM dual", "22");
+            eq(c, "SELECT REGEXP_INSTR('a1b22', '[0-9]+', 1, 2) FROM dual", "4");
+            eq(c, "SELECT REGEXP_REPLACE('a1b2', '[0-9]', 'x', 1, 2) FROM dual", "a1bx");
+            String date = "TO_DATE('05-Mar-2027 14:07:09', 'DD-MON-YYYY HH24:MI:SS')";
+            eq(c, "SELECT " + date + " FROM dual", "2027-03-05 14:07:09");
+            eq(
+                    c,
+                    "SELECT TO_CHAR(" + date + ", 'Dy DD Month YY HH12:MI AM') FROM dual",
+                    "Fri 05 March     27 02:07 PM");
+            eq(c, "SELECT TO_CHAR(" + date + ", 'FMDD/MM \"at\" HH24') FROM dual", "5/3 at 14");
+            eq(
+                    c,
+                    "SELECT TO_TIMESTAMP('2027-01-01 10:00:00.25', 'YYYY-MM-DD HH24:MI:SS.FF') FROM"
+                            + " dual",
+                    "2027-01-01 10:00:00.25");
+            eq(
+                    c,
+                    "SELECT TO_TIMESTAMP_TZ('2027-01-01 10:00 +02:00', 'YYYY-MM-DD HH24:MI"
+                            + " TZH:TZM') FROM dual",
+                    "2027-01-01 10:00:00 +02:00");
+            eq(c, "SELECT TO_CHAR(1234.5, '9,999.99') FROM dual", " 1,234.50");
+            eq(c, "SELECT TO_CHAR(-7, 'FM000') FROM dual", "-007");
+            eq(c, "SELECT TO_CHAR(0.5, 'FM990.99') FROM dual", "0.5");
+            eq(c, "SELECT length(SESSIONTIMEZONE) FROM dual", "6");
+        }
+    }
+
+    @Test
     public void oracleModeNeedsAnExactParameter(@org.junit.jupiter.api.io.TempDir java.io.File dir)
             throws Exception {
         String path = new java.io.File(dir, "plain.db").getAbsolutePath();
