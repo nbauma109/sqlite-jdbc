@@ -86,14 +86,14 @@ final class OracleRewrites {
         return negative ? -value : value;
     }
 
-    private static void sequences(List<String> c) {
+    private static void sequences(List<String> c) throws SQLException {
         for (int i = 2; i < c.size(); i++) {
             if ((is(c, i, "NEXTVAL") || is(c, i, "CURRVAL")) && c.get(i - 1).equals(".")) {
                 String call =
                         "ora_"
                                 + c.get(i).toLowerCase(Locale.ROOT)
                                 + "('"
-                                + c.get(i - 2).toUpperCase(Locale.ROOT)
+                                + sequenceName(c, i - 2)
                                 + "')";
                 replace(c, i - 2, i + 1, call);
                 i -= 2;
@@ -127,7 +127,8 @@ final class OracleRewrites {
             String format = parts.get(c.get(i + 2).toUpperCase(Locale.ROOT));
             if (is(c, i, "EXTRACT") && format != null && is(c, i + 3, "FROM")) {
                 // EXTRACT(YEAR FROM x) -> ora_extract('%Y', x)
-                replace(c, i, i + 4, "ora_extract ( '" + format + "' ,");
+                c.subList(i, i + 4).clear();
+                c.addAll(i, Arrays.asList("ora_extract", "(", "'" + format + "'", ","));
             }
         }
     }
@@ -176,9 +177,11 @@ final class OracleRewrites {
             if ((is(c, i, "VARCHAR2") || is(c, i, "NVARCHAR2") || is(c, i, "CHAR"))
                     && c.get(i + 1).equals("(")
                     && !is(c, i - 1, "AS")) {
-                int close = is(c, i + 3, "CHAR") || is(c, i + 3, "BYTE") ? i + 4 : i + 3;
-                if (close != i + 3) c.remove(i + 3);
-                c.add(i + 4, "CHECK ( length ( " + c.get(i - 1) + " ) <= " + c.get(i + 2) + " )");
+                boolean chars = is(c, i, "NVARCHAR2") || is(c, i + 3, "CHAR");
+                if (is(c, i + 3, "CHAR") || is(c, i + 3, "BYTE")) c.remove(i + 3);
+                String column = c.get(i - 1);
+                String value = chars ? column : "CAST ( " + column + " AS BLOB )";
+                c.add(i + 4, "CHECK ( length ( " + value + " ) <= " + c.get(i + 2) + " )");
             }
         }
     }
@@ -187,8 +190,8 @@ final class OracleRewrites {
     private static void concat(List<String> c) throws SQLException {
         for (int i = 1; i + 1 < c.size(); i++) {
             if (!c.get(i).equals("||")) continue;
-            int from = operandStart(c, i - 1);
-            int to = operandEnd(c, i + 1);
+            int from = leftStart(c, i - 1);
+            int to = rightEnd(c, i + 1);
             String left = String.join(" ", c.subList(from, i));
             String right = String.join(" ", c.subList(i + 1, to));
             replace(c, from, to, "ora_concat ( " + left + " , " + right + " )");
@@ -202,6 +205,42 @@ final class OracleRewrites {
                                 "SELECT", "WHERE", "AND", "OR", "IN", "VALUES", "NOT", "THEN",
                                 "ELSE", "WHEN", "ON", "SET", "BY", "LIKE")
                         .contains(s.toUpperCase(Locale.ROOT));
+    }
+
+    private static final List<String> ARITHMETIC = Arrays.asList("+", "-", "*", "/");
+
+    private static boolean endsOperand(String s) {
+        return s.equals(")")
+                || s.equalsIgnoreCase("END")
+                || s.matches("[0-9.'?:@$][\\s\\S]*")
+                || name(s);
+    }
+
+    /** Everything to the left of || at the same or higher precedence, including unary signs. */
+    private static int leftStart(List<String> c, int last) throws SQLException {
+        int i = operandStart(c, last);
+        while (i > 0 && ARITHMETIC.contains(c.get(i - 1))) {
+            if (i > 1 && endsOperand(c.get(i - 2))) {
+                i = operandStart(c, i - 2);
+            } else {
+                i--; // unary sign
+            }
+        }
+        return i;
+    }
+
+    /** One signed term to the right of ||, with any * and / that follow it. */
+    private static int rightEnd(List<String> c, int first) throws SQLException {
+        int i = signedEnd(c, first);
+        while (i + 1 < c.size() && (c.get(i).equals("*") || c.get(i).equals("/"))) {
+            i = signedEnd(c, i + 1);
+        }
+        return i;
+    }
+
+    private static int signedEnd(List<String> c, int i) throws SQLException {
+        while (i + 1 < c.size() && (c.get(i).equals("-") || c.get(i).equals("+"))) i++;
+        return operandEnd(c, i);
     }
 
     private static int operandStart(List<String> c, int last) throws SQLException {

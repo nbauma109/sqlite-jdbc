@@ -94,6 +94,22 @@ public class OracleModeTest {
                 ResultSet r = p.executeQuery();
                 check(r.next() && r.getString(1).equals("none"), "empty stream");
             }
+            eq(c, "SELECT 'x' || -1 FROM dual", "x-1");
+            eq(c, "SELECT -1 || 'a' FROM dual", "-1a");
+            eq(c, "SELECT 1 + 2 || 'x' FROM dual", "3x");
+            eq(c, "SELECT 'a' || 2 * 3 FROM dual", "a6");
+            eq(c, "SELECT EXTRACT(YEAR FROM '2027-01-01') || '!' FROM dual", "2027!");
+            refused(c, "SELECT \"a'b\".NEXTVAL FROM dual");
+            try (Statement s = c.createStatement()) {
+                s.execute("CREATE TABLE len(b VARCHAR2(2), ch VARCHAR2(2 CHAR))");
+                s.execute("INSERT INTO len(ch) VALUES ('\u00e9\u00e9')");
+                try {
+                    s.execute("INSERT INTO len(b) VALUES ('\u00e9\u00e9')");
+                    check(false, "byte length limit");
+                } catch (SQLException e) {
+                    check(e.getMessage().contains("CHECK constraint"), e.getMessage());
+                }
+            }
             refused(c, "SELECT * FROM emp CONNECT BY PRIOR id = boss");
             try (Statement s = c.createStatement()) {
                 s.execute("CREATE SEQUENCE seq START WITH 10 INCREMENT BY 5 NOCACHE");
