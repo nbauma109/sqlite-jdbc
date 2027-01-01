@@ -169,9 +169,11 @@ public class OracleModeTest {
     }
 
     @Test
-    public void oracleModeNeedsAnExactParameter() throws Exception {
+    public void oracleModeNeedsAnExactParameter(@org.junit.jupiter.api.io.TempDir java.io.File dir)
+            throws Exception {
+        String path = new java.io.File(dir, "plain.db").getAbsolutePath();
         try (Connection c =
-                DriverManager.getConnection("jdbc:sqlite::memory:?x_oracle_mode=true")) {
+                DriverManager.getConnection("jdbc:sqlite:" + path + "?x_oracle_mode=true")) {
             assertTrue(c instanceof SQLiteConnection);
         }
     }
