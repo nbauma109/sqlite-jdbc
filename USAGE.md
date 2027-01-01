@@ -412,3 +412,52 @@ Collation.create(conn, "REVERSE", new Collation() {
 conn.createStatement().execute("select c1 from t order by c1 collate REVERSE;");
 Collation.destroy(conn, "REVERSE");
 ```
+
+## Oracle compatibility mode (experimental)
+
+Add `oracle_mode=true` to the URL: `jdbc:sqlite:app.db?oracle_mode=true`. It is meant for tests.
+
+It covers most of what the Oracle modes of H2 and HSQLDB add:
+
+- `DUAL`, `SYSDATE`, `SYSTIMESTAMP`, `MINUS`, `''` as `NULL`, `#` in names.
+- `NULL` sorts as the largest value in `ORDER BY`.
+- `ROWNUM` as a select-list column or a "first n rows" condition (`<`, `<=`, `= 1`), `FETCH FIRST`.
+- `MERGE` with `UPDATE` and `INSERT` branches, each with an optional `WHERE`, and deletion either as
+  `UPDATE SET ... DELETE WHERE ...` (Oracle) or as `WHEN MATCHED THEN DELETE [WHERE ...]` (as in H2).
+  It runs as separate statements inside a savepoint. Use `prepareStatement`, `execute` or `executeUpdate`.
+- The `(+)` outer join operator in a `WHERE` clause, with the same rules as in H2: one outer joined
+  table per predicate, no `OR`, no subquery in a predicate that uses `(+)`, no correlation column and no `LEFT`/`RIGHT`/`FULL`/`NATURAL` join
+  in the same query block.
+- `DATE '...'`, `TIMESTAMP '...'` and single-field `INTERVAL` literals, and date arithmetic in days
+  (`d + 1`, `d2 - d1`). It is applied in queries and data changes, not in table definitions.
+- `TRUNCATE TABLE` (run as a `DELETE`, and refused when the table has `DELETE` triggers).
+- `ALTER TABLE ... ADD (...)` and `DROP (...)` on lists of columns, without table constraints. As in
+  SQLite, an added column cannot have a computed default such as `SYSDATE`.
+- Read-only synonyms (as views) and `COMMENT ON` (accepted, not stored).
+- `STDDEV`, `STDDEV_SAMP`, `STDDEV_POP`, `VARIANCE`, `VAR_SAMP`, `VAR_POP` (not as window functions),
+  `RATIO_TO_REPORT(x) OVER (...)` (without bind parameters), `LENGTHB`, `TO_CLOB`.
+- `ALTER SEQUENCE [IF EXISTS] s RESTART WITH n` / `INCREMENT BY n`, sequence names qualified with
+  `main`, and `VARCHAR(n CHAR)` / `VARCHAR(n BYTE)` with their length enforced.
+- `CREATE UNIQUE INDEX` on several columns rejects duplicate keys that contain some `NULL`s, as
+  Oracle does (`UNIQUE` constraints in `CREATE TABLE` keep SQLite's behaviour). Like `ALTER TABLE ...
+  MODIFY`, it needs `execute` or `executeUpdate`, not `prepareStatement` or a batch.
+- `ALTER TABLE t MODIFY` to change the type, length, default or `NOT NULL` of one or more columns.
+  The table is rebuilt, keeping rows, indexes and triggers. As in Oracle, a column must be empty to
+  change its type family. Use `execute` or `executeUpdate`, not `prepareStatement`.
+- Sequences with `NEXTVAL`/`CURRVAL`, also as column defaults (kept in an `oracle_sequences` table).
+- `VARCHAR2(n)` limits, `LONG`, `LONG RAW`, `ENABLE`/`DISABLE` after `NOT NULL`.
+- Date format models (`YYYY`, `YY`, `MM`, `MON`, `MONTH`, `DD`, `DDD`, `DY`, `DAY`, `HH24`, `HH12`, `MI`,
+  `SS`, `FF`, `AM`, `FM`, `TZH:TZM`; any punctuation matches any other when parsing) and simple number models (`9`, `0`, `,`, `.`, `$`, `FM`).
+
+Functions: `ADD_MONTHS`, `ASCII`, `ASCIISTR`, `BITAND`, `CHR`, `CONCAT`, `DBTIMEZONE`, `DECODE`, `EXTRACT`,
+`GREATEST`, `HEXTORAW`, `INITCAP`, `INSTR`, `LAST_DAY`, `LEAST`, `LISTAGG`, `LPAD`, `MEDIAN`,
+`MONTHS_BETWEEN`, `NANVL`, `NEXT_DAY`, `NVL`, `NVL2`, `RAWTOHEX`, `REGEXP_COUNT`, `REGEXP_INSTR`,
+`REGEXP_LIKE`, `REGEXP_REPLACE`, `REGEXP_SUBSTR`, `REMAINDER`, `REVERSE`, `RPAD`, `SESSIONTIMEZONE`,
+`SUBSTR`, `SYS_GUID` (16 bytes), `TO_CHAR`, `TO_DATE`, `TO_NUMBER`, `TO_TIMESTAMP`, `TO_TIMESTAMP_TZ`,
+`TRANSLATE`, `TRUNC`, `UNISTR`, `WIDTH_BUCKET`.
+
+Unlike in Oracle, a rollback also rewinds sequences, so `NEXTVAL` can return the same value again.
+
+Not supported: adding other constraints with `MODIFY`, interval types and `NUMTODSINTERVAL` /
+`NUMTOYMINTERVAL`, `CONNECT BY`, PL/SQL, `SQLiteDataSource`.
+Integer division still behaves as in SQLite.

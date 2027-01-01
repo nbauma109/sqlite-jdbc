@@ -17,14 +17,19 @@
 package org.sqlite;
 
 import java.sql.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Properties;
 import org.sqlite.jdbc4.JDBC4Connection;
+import org.sqlite.oracle.OracleMode;
 import org.sqlite.util.Logger;
 import org.sqlite.util.LoggerFactory;
 
 public class JDBC implements Driver {
     private static final Logger logger = LoggerFactory.getLogger(JDBC.class);
     public static final String PREFIX = "jdbc:sqlite:";
+    private static final String ORACLE_MODE = "oracle_mode=true";
 
     static {
         try {
@@ -78,6 +83,22 @@ public class JDBC implements Driver {
     public Connection connect(String url, Properties info) throws SQLException {
         if (!isValidURL(url)) {
             return null;
+        }
+        int query = url.indexOf('?');
+        if (query >= 0) {
+            List<String> params =
+                    new ArrayList<>(Arrays.asList(url.substring(query + 1).split("&")));
+            if (params.removeIf(ORACLE_MODE::equals)) {
+                String plain = url.substring(0, query);
+                if (!params.isEmpty()) plain += "?" + String.join("&", params);
+                SQLiteConnection connection = createConnection(plain, info);
+                try {
+                    return OracleMode.enable(connection);
+                } catch (SQLException e) {
+                    connection.close();
+                    throw e;
+                }
+            }
         }
         return createConnection(url, info);
     }
