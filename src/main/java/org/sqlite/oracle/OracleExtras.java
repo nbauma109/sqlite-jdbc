@@ -244,7 +244,7 @@ final class OracleExtras {
                     try (PreparedStatement p =
                             c.prepareStatement(
                                     "UPDATE oracle_sequences SET next_value = next_value + step,"
-                                        + " used = 1 WHERE name = ? RETURNING next_value - step")) {
+                                            + " used = 1 WHERE name = ? RETURNING next_value - step")) {
                         p.setString(1, a[0].toString());
                         try (ResultSet r = p.executeQuery()) {
                             if (!r.next())

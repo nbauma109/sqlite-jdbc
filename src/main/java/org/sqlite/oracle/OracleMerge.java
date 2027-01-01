@@ -417,6 +417,14 @@ final class OracleMerge {
                         h);
     }
 
+    /**
+     * Runs a statement returned by prepare() and returns the full row count, without
+     * executeLargeUpdate(), which is missing on the Android versions which are supported.
+     */
+    static long run(PreparedStatement merge) throws SQLException {
+        return ((Handler) Proxy.getInvocationHandler(merge)).run();
+    }
+
     private static final class Handler implements InvocationHandler {
         private final Connection raw;
         private final Object wrapper;

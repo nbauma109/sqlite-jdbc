@@ -80,9 +80,7 @@ public final class OracleMode {
                         Connection raw = ((Statement) target).getConnection();
                         try (PreparedStatement p =
                                 OracleMerge.prepare(raw, owner, (String) args[0])) {
-                            // executeLargeUpdate() is missing on the Android versions which are
-                            // supported
-                            long count = p.executeUpdate();
+                            long count = OracleMerge.run(p);
                             merged[0] = count;
                             if (name.equals("executeUpdate")) return (int) count;
                             if (name.equals("executeLargeUpdate")) return count;
@@ -203,7 +201,7 @@ public final class OracleMode {
     private static final Pattern TOKEN =
             Pattern.compile(
                     "[xX]'[0-9a-fA-F]*'|'(?:[^']|'')*'|\"(?:[^\"]*+\"\")*+[^\"]*\"|--[^\\n"
-                        + "]*|/\\*.*?\\*/|\\(\\s*\\+\\s*\\)|\\s+|[A-Za-z_][A-Za-z0-9_$#]*|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|\\.\\d+|<=|>=|<>|!=|==|\\|\\||<<|>>|[:@$?][A-Za-z0-9_]*|.",
+                            + "]*|/\\*.*?\\*/|\\(\\s*\\+\\s*\\)|\\s+|[A-Za-z_][A-Za-z0-9_$#]*|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|\\.\\d+|<=|>=|<>|!=|==|\\|\\||<<|>>|[:@$?][A-Za-z0-9_]*|.",
                     Pattern.DOTALL);
 
     static String translate(String sql) throws SQLException {
