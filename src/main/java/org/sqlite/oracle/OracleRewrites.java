@@ -1,0 +1,229 @@
+package org.sqlite.oracle;
+
+import java.sql.SQLException;
+import java.util.*;
+
+/** Token-level rewrites of Oracle syntax, applied before the core translation. */
+final class OracleRewrites {
+
+    static String apply(String sql) throws SQLException {
+        List<String> t = new ArrayList<>(OracleMode.tokens(sql));
+        t.removeIf(x -> x.startsWith("--") || x.startsWith("/*") && !x.startsWith("/*+"));
+        t.replaceAll(x -> x.trim().isEmpty() ? " " : x.equals("''") ? "NULL" : x);
+        List<String> c = new ArrayList<>(t);
+        c.removeIf(" "::equals);
+        if (c.isEmpty()) return sql;
+        if (is(c, 0, "CREATE") && is(c, 1, "SEQUENCE")) return createSequence(c);
+        if (is(c, 0, "DROP") && is(c, 1, "SEQUENCE")) {
+            return "DELETE FROM oracle_sequences WHERE name = '"
+                    + c.get(2).toUpperCase(Locale.ROOT)
+                    + "'";
+        }
+        sequences(c);
+        sysdateArithmetic(c);
+        extract(c);
+        listagg(c);
+        fetchFirst(c);
+        if (is(c, 0, "CREATE") || is(c, 0, "ALTER")) lengthChecks(c);
+        concat(c);
+        return String.join(" ", c);
+    }
+
+    private static boolean is(List<String> c, int i, String word) {
+        return i >= 0 && i < c.size() && c.get(i).equalsIgnoreCase(word);
+    }
+
+    private static void replace(List<String> c, int from, int to, String text) {
+        c.subList(from, to).clear();
+        c.add(from, text);
+    }
+
+    private static int closing(List<String> c, int open) throws SQLException {
+        int depth = 0;
+        for (int i = open; i < c.size(); i++) {
+            if (c.get(i).equals("(")) depth++;
+            if (c.get(i).equals(")") && --depth == 0) return i;
+        }
+        throw new SQLException("Unbalanced parentheses");
+    }
+
+    private static String createSequence(List<String> c) throws SQLException {
+        long start = 1, step = 1;
+        int i = 3;
+        while (i < c.size() && !c.get(i).equals(";")) {
+            if (is(c, i, "START") && is(c, i + 1, "WITH")) {
+                start = number(c, i + 2);
+                i += c.get(i + 2).equals("-") ? 4 : 3;
+            } else if (is(c, i, "INCREMENT") && is(c, i + 1, "BY")) {
+                step = number(c, i + 2);
+                i += c.get(i + 2).equals("-") ? 4 : 3;
+            } else if (is(c, i, "NOCACHE") || is(c, i, "NOCYCLE") || is(c, i, "NOORDER")) i++;
+            else if (is(c, i, "CACHE")) i += 2;
+            else throw OracleMode.unsupported("sequence option " + c.get(i));
+        }
+        return "INSERT INTO oracle_sequences(name, next_value, step) VALUES ('"
+                + c.get(2).toUpperCase(Locale.ROOT)
+                + "', "
+                + start
+                + ", "
+                + step
+                + ")";
+    }
+
+    private static long number(List<String> c, int i) {
+        return c.get(i).equals("-") ? -Long.parseLong(c.get(i + 1)) : Long.parseLong(c.get(i));
+    }
+
+    private static void sequences(List<String> c) {
+        for (int i = 2; i < c.size(); i++) {
+            if ((is(c, i, "NEXTVAL") || is(c, i, "CURRVAL")) && c.get(i - 1).equals(".")) {
+                String call =
+                        "ora_"
+                                + c.get(i).toLowerCase(Locale.ROOT)
+                                + "('"
+                                + c.get(i - 2).toUpperCase(Locale.ROOT)
+                                + "')";
+                replace(c, i - 2, i + 1, call);
+                i -= 2;
+            }
+        }
+    }
+
+    /** SYSDATE + n, SYSDATE - n and SYSDATE - n/m, in days. */
+    private static void sysdateArithmetic(List<String> c) {
+        for (int i = 0; i + 2 < c.size(); i++) {
+            if (is(c, i, "SYSDATE")
+                    && (c.get(i + 1).equals("+") || c.get(i + 1).equals("-"))
+                    && c.get(i + 2).matches("\\d+")) {
+                String days = c.get(i + 1) + c.get(i + 2);
+                int end = i + 3;
+                if (is(c, end, "/") && end + 1 < c.size() && c.get(end + 1).matches("\\d+")) {
+                    days += "/" + c.get(end + 1) + ".0";
+                    end += 2;
+                }
+                replace(c, i, end, "datetime(julianday('now','localtime') " + days + ")");
+            }
+        }
+    }
+
+    private static void extract(List<String> c) {
+        Map<String, String> parts = new HashMap<>();
+        parts.put("YEAR", "%Y");
+        parts.put("MONTH", "%m");
+        parts.put("DAY", "%d");
+        for (int i = 0; i + 3 < c.size(); i++) {
+            String format = parts.get(c.get(i + 2).toUpperCase(Locale.ROOT));
+            if (is(c, i, "EXTRACT") && format != null && is(c, i + 3, "FROM")) {
+                // EXTRACT(YEAR FROM x) -> ora_extract('%Y', x)
+                replace(c, i, i + 4, "ora_extract ( '" + format + "' ,");
+            }
+        }
+    }
+
+    /** LISTAGG(x, sep) WITHIN GROUP (ORDER BY y) -> group_concat(x, sep ORDER BY y) */
+    private static void listagg(List<String> c) throws SQLException {
+        for (int i = 0; i < c.size(); i++) {
+            if (!is(c, i, "LISTAGG")) continue;
+            int close = closing(c, i + 1);
+            if (!(is(c, close + 1, "WITHIN") && is(c, close + 2, "GROUP")))
+                throw OracleMode.unsupported("this LISTAGG");
+            int end = closing(c, close + 3);
+            List<String> order = new ArrayList<>(c.subList(close + 4, end));
+            c.subList(close, end + 1).clear();
+            order.add(")");
+            c.addAll(close, order);
+            c.set(i, "group_concat");
+        }
+    }
+
+    private static void fetchFirst(List<String> c) throws SQLException {
+        for (int i = 0; i < c.size(); i++) {
+            if (is(c, i, "FETCH") && (is(c, i + 1, "FIRST") || is(c, i + 1, "NEXT"))) {
+                boolean counted = i + 2 < c.size() && c.get(i + 2).matches("\\d+|\\?\\d*");
+                int r = counted ? i + 3 : i + 2;
+                if (!((is(c, r, "ROW") || is(c, r, "ROWS")) && is(c, r + 1, "ONLY"))) {
+                    throw OracleMode.unsupported("this FETCH clause");
+                }
+                String n = counted ? c.get(i + 2) : "1";
+                int from = i;
+                String offset = "";
+                if ((is(c, i - 1, "ROWS") || is(c, i - 1, "ROW")) && is(c, i - 3, "OFFSET")) {
+                    offset = " OFFSET " + c.get(i - 2);
+                    from = i - 3;
+                }
+                if (n.equals("?") && offset.contains("?"))
+                    throw OracleMode.unsupported("two parameters in OFFSET/FETCH");
+                replace(c, from, r + 2, "LIMIT " + n + offset);
+            }
+        }
+    }
+
+    /** SQLite ignores VARCHAR2(20), so add a CHECK constraint that enforces it. */
+    private static void lengthChecks(List<String> c) {
+        for (int i = 1; i + 3 < c.size(); i++) {
+            if ((is(c, i, "VARCHAR2") || is(c, i, "NVARCHAR2") || is(c, i, "CHAR"))
+                    && c.get(i + 1).equals("(")) {
+                int close = is(c, i + 3, "CHAR") || is(c, i + 3, "BYTE") ? i + 4 : i + 3;
+                if (close != i + 3) c.remove(i + 3);
+                c.add(i + 4, "CHECK ( length ( " + c.get(i - 1) + " ) <= " + c.get(i + 2) + " )");
+            }
+        }
+    }
+
+    /** a || b -> ora_concat(a, b), because in Oracle a NULL operand counts as an empty string. */
+    private static void concat(List<String> c) throws SQLException {
+        for (int i = 1; i + 1 < c.size(); i++) {
+            if (!c.get(i).equals("||")) continue;
+            int from = operandStart(c, i - 1);
+            int to = operandEnd(c, i + 1);
+            String left = String.join(" ", c.subList(from, i));
+            String right = String.join(" ", c.subList(i + 1, to));
+            replace(c, from, to, "ora_concat ( " + left + " , " + right + " )");
+            i = from;
+        }
+    }
+
+    private static boolean name(String s) {
+        return s.matches("[A-Za-z_\"][\\s\\S]*")
+                && !Arrays.asList(
+                                "SELECT", "WHERE", "AND", "OR", "IN", "VALUES", "NOT", "THEN",
+                                "ELSE", "WHEN", "ON", "SET", "BY", "LIKE")
+                        .contains(s.toUpperCase(Locale.ROOT));
+    }
+
+    private static int operandStart(List<String> c, int last) throws SQLException {
+        int i = last;
+        if (is(c, i, "END")) {
+            for (int depth = 0; i >= 0; i--) {
+                if (is(c, i, "END")) depth++;
+                if (is(c, i, "CASE") && --depth == 0) return i;
+            }
+            throw OracleMode.unsupported("this || expression");
+        }
+        if (c.get(i).equals(")")) {
+            for (int depth = 0; i >= 0; i--) {
+                if (c.get(i).equals(")")) depth++;
+                if (c.get(i).equals("(") && --depth == 0) break;
+            }
+            return i > 0 && name(c.get(i - 1)) ? i - 1 : i;
+        }
+        while (i >= 2 && c.get(i - 1).equals(".")) i -= 2;
+        return i;
+    }
+
+    private static int operandEnd(List<String> c, int first) throws SQLException {
+        int i = first;
+        if (is(c, i, "CASE")) {
+            for (int depth = 0; i < c.size(); i++) {
+                if (is(c, i, "CASE")) depth++;
+                if (is(c, i, "END") && --depth == 0) return i + 1;
+            }
+            throw OracleMode.unsupported("this || expression");
+        }
+        if (c.get(i).equals("(")) return closing(c, i) + 1;
+        while (i + 2 < c.size() && c.get(i + 1).equals(".")) i += 2;
+        return i + 1 < c.size() && c.get(i + 1).equals("(") ? closing(c, i + 1) + 1 : i + 1;
+    }
+
+    private OracleRewrites() {}
+}

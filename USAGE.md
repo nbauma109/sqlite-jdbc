@@ -412,3 +412,13 @@ Collation.create(conn, "REVERSE", new Collation() {
 conn.createStatement().execute("select c1 from t order by c1 collate REVERSE;");
 Collation.destroy(conn, "REVERSE");
 ```
+
+## Oracle compatibility mode (experimental)
+
+Add `oracle_mode=true` to the URL: `jdbc:sqlite:app.db?oracle_mode=true`. It is meant for tests.
+
+Supported: `DUAL`, `SYSDATE`, `MINUS`, sequences (kept in an `oracle_sequences` table), `''` as `NULL`,
+`VARCHAR2(n)` limits, `FETCH FIRST`, `LISTAGG`, simple `ROWNUM`, and common functions.
+
+Not supported: `(+)` joins, `CONNECT BY`, `MERGE`, PL/SQL, `SQLiteDataSource`.
+Integer division and `NULL` ordering still behave as in SQLite.
