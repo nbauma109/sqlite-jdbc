@@ -37,7 +37,7 @@ public class OracleModeTest {
             try (Statement s = c.createStatement()) {
                 s.execute(
                         "CREATE TABLE emp(id NUMBER, name VARCHAR2(20), boss NUMBER, hired DATE"
-                            + " DEFAULT SYSDATE)");
+                                + " DEFAULT SYSDATE)");
                 s.execute("INSERT INTO emp(id,name,boss) VALUES (1,'Ann',NULL)");
                 s.execute("INSERT INTO emp(id,name,boss) VALUES (2,'Bob',1)");
                 s.execute("INSERT INTO emp(id,name,boss) VALUES (3,'Cid',1)");
@@ -73,6 +73,8 @@ public class OracleModeTest {
             refused(c, "SELECT id FROM emp WHERE ROWNUM <= 2 ORDER BY name");
             refused(c, "SELECT COUNT(*) FROM emp WHERE ROWNUM <= 2");
             refused(c, "SELECT * FROM emp e, emp b WHERE e.boss = b.id(+)");
+            eq(c, "SELECT ADD_MONTHS('2027-01-15', '2') FROM dual", "2027-03-15 00:00:00");
+            refused(c, "DROP SEQUENCE \"a' OR '1'='1\"");
             refused(c, "SELECT * FROM emp CONNECT BY PRIOR id = boss");
             try (Statement s = c.createStatement()) {
                 s.execute("CREATE SEQUENCE seq START WITH 10 INCREMENT BY 5 NOCACHE");
@@ -94,7 +96,7 @@ public class OracleModeTest {
             eq(
                     c,
                     "SELECT e.name || '-' || UPPER(e.name) || CASE WHEN 1=1 THEN '!' END FROM emp e"
-                        + " WHERE e.id = 1",
+                            + " WHERE e.id = 1",
                     "Ann-ANN!");
             eq(c, "SELECT LPAD('7',3,'0') || RPAD('a',3,'.') FROM dual", "007a..");
             eq(
@@ -116,7 +118,7 @@ public class OracleModeTest {
             eq(
                     c,
                     "SELECT COUNT(*) FROM dual WHERE SYSDATE - 1 < SYSDATE AND SYSDATE + 1/24 >"
-                        + " SYSDATE",
+                            + " SYSDATE",
                     "1");
             eq(
                     c,
@@ -126,7 +128,7 @@ public class OracleModeTest {
             eq(
                     c,
                     "SELECT * FROM (SELECT name FROM emp WHERE name IS NOT NULL ORDER BY name DESC)"
-                        + " WHERE ROWNUM <= 2",
+                            + " WHERE ROWNUM <= 2",
                     "Cid,Bob");
         }
     }

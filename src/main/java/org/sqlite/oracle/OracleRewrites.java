@@ -15,9 +15,7 @@ final class OracleRewrites {
         if (c.isEmpty()) return sql;
         if (is(c, 0, "CREATE") && is(c, 1, "SEQUENCE")) return createSequence(c);
         if (is(c, 0, "DROP") && is(c, 1, "SEQUENCE")) {
-            return "DELETE FROM oracle_sequences WHERE name = '"
-                    + c.get(2).toUpperCase(Locale.ROOT)
-                    + "'";
+            return "DELETE FROM oracle_sequences WHERE name = '" + sequenceName(c, 2) + "'";
         }
         sequences(c);
         sysdateArithmetic(c);
@@ -47,6 +45,14 @@ final class OracleRewrites {
         throw new SQLException("Unbalanced parentheses");
     }
 
+    /** The name goes into a string literal, so only plain identifiers are accepted. */
+    private static String sequenceName(List<String> c, int i) throws SQLException {
+        if (i >= c.size() || !c.get(i).matches("[A-Za-z_][A-Za-z0-9_$#]*")) {
+            throw OracleMode.unsupported("this sequence name");
+        }
+        return c.get(i).toUpperCase(Locale.ROOT);
+    }
+
     private static String createSequence(List<String> c) throws SQLException {
         long start = 1, step = 1;
         int i = 3;
@@ -62,7 +68,7 @@ final class OracleRewrites {
             else throw OracleMode.unsupported("sequence option " + c.get(i));
         }
         return "INSERT INTO oracle_sequences(name, next_value, step) VALUES ('"
-                + c.get(2).toUpperCase(Locale.ROOT)
+                + sequenceName(c, 2)
                 + "', "
                 + start
                 + ", "

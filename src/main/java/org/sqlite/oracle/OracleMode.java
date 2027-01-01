@@ -284,7 +284,7 @@ public final class OracleMode {
                 a -> {
                     if (a[0] == null || a[1] == null) return null;
                     LocalDateTime d = date(a[0]);
-                    LocalDateTime r = d.plusMonths(((Number) a[1]).longValue());
+                    LocalDateTime r = d.plusMonths(Long.parseLong(a[1].toString()));
                     // Oracle keeps month-end dates at month end
                     if (d.getDayOfMonth() == d.toLocalDate().lengthOfMonth()) {
                         r = r.withDayOfMonth(r.toLocalDate().lengthOfMonth());
