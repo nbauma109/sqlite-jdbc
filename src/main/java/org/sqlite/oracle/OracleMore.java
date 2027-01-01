@@ -29,7 +29,7 @@ final class OracleMore {
                         a -> {
                             double v = dbl(a[0]), low = dbl(a[1]), high = dbl(a[2]);
                             long n = (long) dbl(a[3]);
-                            if (n < 1 || n != dbl(a[3]) || low == high) {
+                            if (n < 1 || n == Long.MAX_VALUE || n != dbl(a[3]) || low == high) {
                                 throw new SQLException("WIDTH_BUCKET: invalid bounds or count");
                             }
                             double position = (v - low) / (high - low);
@@ -322,30 +322,51 @@ final class OracleMore {
     /** MEDIAN of the non-NULL values. */
     private static final class Median extends Function.Aggregate {
         private List<BigDecimal> values = new ArrayList<>();
+        private int negative, positive; // infinities, which BigDecimal cannot hold
 
         @Override
         protected void xStep() throws SQLException {
             int type = value_type(0);
-            if (type == 1) values.add(BigDecimal.valueOf(value_long(0)));
-            else if (type == 2) values.add(BigDecimal.valueOf(value_double(0)));
-            else if (type != 5) values.add(new BigDecimal(value_text(0).trim())); // 5 is NULL
+            if (type == 1) {
+                values.add(BigDecimal.valueOf(value_long(0)));
+            } else if (type == 2) {
+                double v = value_double(0);
+                if (v == Double.NEGATIVE_INFINITY) negative++;
+                else if (v == Double.POSITIVE_INFINITY) positive++;
+                else values.add(BigDecimal.valueOf(v));
+            } else if (type != 5) { // 5 is NULL
+                values.add(new BigDecimal(value_text(0).trim()));
+            }
         }
 
         @Override
         protected void xFinal() throws SQLException {
-            if (values.isEmpty()) {
+            int n = negative + values.size() + positive;
+            if (n == 0) {
                 result();
                 return;
             }
             Collections.sort(values);
-            int n = values.size();
+            int low = (n - 1) / 2, high = n / 2;
+            if (low < negative || high >= negative + values.size()) {
+                result((at(low) + at(high)) / 2);
+                return;
+            }
             BigDecimal median =
-                    values.get((n - 1) / 2).add(values.get(n / 2)).divide(BigDecimal.valueOf(2));
+                    values.get(low - negative)
+                            .add(values.get(high - negative))
+                            .divide(BigDecimal.valueOf(2));
             try {
                 result(median.longValueExact());
             } catch (ArithmeticException e) {
                 result(median.doubleValue());
             }
+        }
+
+        private double at(int i) {
+            if (i < negative) return Double.NEGATIVE_INFINITY;
+            if (i >= negative + values.size()) return Double.POSITIVE_INFINITY;
+            return values.get(i - negative).doubleValue();
         }
 
         @Override

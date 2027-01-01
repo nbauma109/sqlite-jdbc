@@ -166,8 +166,12 @@ final class OracleSyntax {
                 int to = i + 1;
                 if (up(c, to).equals("VALIDATE") || up(c, to).equals("NOVALIDATE")) to++;
                 int from = i;
+                boolean afterNotNull = up(c, i - 2).equals("NOT") && up(c, i - 1).equals("NULL");
+                if (alter && !afterNotNull) {
+                    throw OracleMode.unsupported("changing a constraint with ALTER TABLE");
+                }
                 if (off) {
-                    if (!up(c, i - 2).equals("NOT") || !up(c, i - 1).equals("NULL")) {
+                    if (!afterNotNull) {
                         throw OracleMode.unsupported("disabled constraints other than NOT NULL");
                     }
                     from = i - 2;

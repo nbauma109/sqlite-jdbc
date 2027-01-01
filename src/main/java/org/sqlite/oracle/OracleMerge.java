@@ -247,7 +247,8 @@ final class OracleMerge {
                 try {
                     statement = raw.prepareStatement(part);
                 } catch (SQLException e) {
-                    if (!part.equals(merge.check) || !e.getMessage().contains("rowid")) throw e;
+                    String message = String.valueOf(e.getMessage());
+                    if (!part.equals(merge.check) || !message.contains("rowid")) throw e;
                     part = merge.correlatedCheck;
                     statement = raw.prepareStatement(part);
                 }

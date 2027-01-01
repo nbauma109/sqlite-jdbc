@@ -141,7 +141,9 @@ final class OracleFormats {
         }
         Reading in = new Reading(value.trim(), model);
         LocalDate today = LocalDate.now();
-        int year = today.getYear(), month = today.getMonthValue(), day = 1, dayOfYear = 0;
+        int year = today.getYear(), month = today.getMonthValue(), day = 1;
+        Integer dayOfYear = null;
+        String weekday = null;
         int hour = 0, minute = 0, second = 0, nanos = 0;
         boolean halfDay = false, afternoon = false;
         ZoneOffset offset = zone;
@@ -174,7 +176,8 @@ final class OracleFormats {
                     break;
                 case "DY":
                 case "DAY":
-                    in.take("\\p{L}+ *");
+                    weekday = in.take("\\p{L}+").toUpperCase(Locale.ROOT);
+                    in.take(" *");
                     break;
                 case "HH24":
                     hour = in.number(two);
@@ -201,7 +204,9 @@ final class OracleFormats {
                     break;
                 default:
                     if (u.startsWith("FF")) {
-                        String digits = in.take("\\d{1,9}");
+                        // FF3 takes at most three digits
+                        int most = u.length() == 3 ? u.charAt(2) - '0' : 9;
+                        String digits = in.take("\\d{1," + most + "}");
                         nanos = Integer.parseInt((digits + "00000000").substring(0, 9));
                     } else if (u.startsWith("\"")) {
                         in.take("(?i)" + Pattern.quote(t.substring(1, t.length() - 1)));
@@ -219,9 +224,15 @@ final class OracleFormats {
         if (halfDay) hour = hour % 12 + (afternoon ? 12 : 0);
         // LocalDate refuses impossible dates such as 30 February
         LocalDate date =
-                dayOfYear > 0
+                dayOfYear != null
                         ? LocalDate.ofYearDay(year, dayOfYear)
                         : LocalDate.of(year, month, day);
+        if (weekday != null) {
+            String name = date.getDayOfWeek().name();
+            if (!weekday.equals(name) && !weekday.equals(name.substring(0, 3))) {
+                throw in.mismatch();
+            }
+        }
         return OffsetDateTime.of(date.atTime(hour, minute, second, nanos), offset);
     }
 

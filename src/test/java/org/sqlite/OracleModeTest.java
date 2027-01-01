@@ -342,6 +342,27 @@ public class OracleModeTest {
         }
     }
 
+    @Test
+    public void thirdReview() throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite::memory:?oracle_mode=true")) {
+            fails(c, "SELECT WIDTH_BUCKET(5, 0, 1, 9223372036854775807) FROM dual");
+            eq(
+                    c,
+                    "SELECT MEDIAN(x) FROM (SELECT 1 AS x UNION ALL SELECT 9e999 UNION ALL SELECT"
+                        + " 2)",
+                    "2");
+            eq(c, "SELECT MEDIAN(x) FROM (SELECT -9e999 AS x UNION ALL SELECT -9e999)", "-Inf");
+            fails(c, "SELECT TO_DATE('2027 000', 'YYYY DDD') FROM dual");
+            fails(c, "SELECT TO_DATE('Monday 2027-03-05', 'DAY YYYY-MM-DD') FROM dual");
+            eq(
+                    c,
+                    "SELECT TO_DATE('Fri 2027-03-05', 'DY YYYY-MM-DD') FROM dual",
+                    "2027-03-05 00:00:00");
+            fails(c, "SELECT TO_TIMESTAMP('2027-01-01 .25', 'YYYY-MM-DD .FF1') FROM dual");
+            refused(c, "ALTER TABLE t ENABLE NOVALIDATE CONSTRAINT x");
+        }
+    }
+
     static void fails(Connection c, String sql) {
         try (Statement s = c.createStatement()) {
             s.execute(sql);
@@ -417,8 +438,10 @@ public class OracleModeTest {
                     p.executeBatch();
                     check(false, "NULL accepted");
                 } catch (BatchUpdateException e) {
-                    check(e.getUpdateCounts().length == 1, "completed entries");
+                    int[] counts = e.getUpdateCounts();
+                    check(counts.length == 1 && counts[0] == 1, "completed entries");
                 }
+                eq(c, "SELECT k FROM w WHERE k IN ('d', 'e')", "d");
             }
         }
     }
