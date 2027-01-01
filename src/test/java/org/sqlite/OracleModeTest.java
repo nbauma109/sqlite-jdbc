@@ -566,6 +566,9 @@ public class OracleModeTest {
                     "MERGE INTO k USING src s ON (k.n = s.id) WHEN MATCHED THEN DELETE WHEN NOT"
                             + " MATCHED THEN INSERT (n) VALUES (s.id)");
             eq(c, "SELECT r FROM ora_merge_rows", "7");
+            // a MERGE which fails to prepare leaves no temporary table
+            fails(c, "MERGE INTO k USING missing s ON (k.n = s.id) WHEN MATCHED THEN DELETE");
+            eq(c, "SELECT COUNT(*) FROM sqlite_temp_master WHERE name LIKE 'ora_merge_%'", "1");
         }
     }
 

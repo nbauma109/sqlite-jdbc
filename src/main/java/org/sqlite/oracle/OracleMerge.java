@@ -252,6 +252,14 @@ final class OracleMerge {
         return counted.contains(false);
     }
 
+    private void dropRows(Connection c) throws SQLException {
+        if (deletes() && !c.isClosed()) {
+            try (Statement s = c.createStatement()) {
+                s.execute("DROP TABLE IF EXISTS temp." + rows);
+            }
+        }
+    }
+
     private String createRows() {
         return "CREATE TEMP TABLE IF NOT EXISTS " + rows + "(r INTEGER)";
     }
@@ -398,6 +406,7 @@ final class OracleMerge {
             }
         } catch (SQLException e) {
             for (PreparedStatement p : statements) p.close();
+            merge.dropRows(raw);
             throw e;
         }
         Handler h = new Handler(raw, wrapper, statements, counts, merge);
@@ -481,11 +490,7 @@ final class OracleMerge {
                     return null;
                 case "close":
                     for (PreparedStatement p : statements) p.close();
-                    if (merge.deletes() && !raw.isClosed()) {
-                        try (Statement temp = raw.createStatement()) {
-                            temp.execute("DROP TABLE IF EXISTS temp." + merge.rows);
-                        }
-                    }
+                    merge.dropRows(raw);
                     return null;
                 case "hashCode":
                     return System.identityHashCode(proxy);
