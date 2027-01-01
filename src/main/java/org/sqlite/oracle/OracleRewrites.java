@@ -18,6 +18,9 @@ final class OracleRewrites {
         if (is(c, 0, "DROP") && is(c, 1, "SEQUENCE")) {
             return "DELETE FROM oracle_sequences WHERE name = '" + sequenceName(c, 2) + "'";
         }
+        String statement = statements(c);
+        if (statement != null) return statement;
+        OracleDates.literals(c);
         OracleOuterJoins.apply(c, connection);
         sequences(c);
         sysdateArithmetic(c);
@@ -31,10 +34,57 @@ final class OracleRewrites {
             lengthChecks(c);
             OracleSyntax.defaults(c);
         }
+        ratioToReport(c);
+        // not in table definitions, which must not depend on the functions of this mode
+        if (!ddl || c.stream().anyMatch("SELECT"::equalsIgnoreCase)) OracleDates.arithmetic(c);
         concat(c);
         OracleSyntax.rownum(c);
         OracleSyntax.quoteHashNames(c);
         return String.join(" ", c);
+    }
+
+    /** Whole statements which SQLite writes differently, or null. */
+    private static String statements(List<String> c) throws SQLException {
+        if (is(c, 0, "TRUNCATE") && is(c, 1, "TABLE")) {
+            int end = c.size() > 3 && is(c, 3, ".") ? 5 : 3;
+            if (c.size() < end) throw OracleMode.unsupported("this TRUNCATE");
+            return "DELETE FROM " + String.join("", c.subList(2, end));
+        }
+        if (is(c, 0, "COMMENT") && is(c, 1, "ON")) {
+            // accepted, but SQLite has nowhere to keep it
+            return "CREATE TEMP VIEW IF NOT EXISTS dual AS SELECT 'X' AS dummy";
+        }
+        int i = is(c, 1, "OR") && is(c, 2, "REPLACE") ? 3 : 1;
+        if (is(c, i, "PUBLIC")) i++;
+        if (is(c, 0, "CREATE") && is(c, i, "SYNONYM") && is(c, i + 2, "FOR") && i + 3 < c.size()) {
+            if (is(c, 1, "OR")) {
+                throw OracleMode.unsupported("OR REPLACE SYNONYM, drop the synonym first");
+            }
+            // a view, so the synonym can be read but not written
+            return "CREATE VIEW "
+                    + c.get(i + 1)
+                    + " AS SELECT * FROM "
+                    + String.join("", c.subList(i + 3, c.size())).replace(";", "");
+        }
+        if (is(c, 0, "DROP") && is(c, i, "SYNONYM") && i + 1 < c.size()) {
+            return "DROP VIEW " + c.get(i + 1);
+        }
+        return null;
+    }
+
+    /** RATIO_TO_REPORT(x) OVER (w) -> x * 1.0 / sum(x) OVER (w) */
+    private static void ratioToReport(List<String> c) throws SQLException {
+        for (int i = 0; i + 1 < c.size(); i++) {
+            if (!is(c, i, "RATIO_TO_REPORT") || !is(c, i + 1, "(")) continue;
+            int close = closing(c, i + 1);
+            if (!is(c, close + 1, "OVER") || !is(c, close + 2, "(")) {
+                throw OracleMode.unsupported("this RATIO_TO_REPORT");
+            }
+            int end = closing(c, close + 2);
+            String x = String.join(" ", c.subList(i + 1, close + 1));
+            String window = String.join(" ", c.subList(close + 1, end + 1));
+            replace(c, i, end + 1, "( " + x + " * 1.0 / sum " + x + " " + window + " )");
+        }
     }
 
     private static boolean is(List<String> c, int i, String word) {
@@ -213,8 +263,24 @@ final class OracleRewrites {
     private static boolean name(String s) {
         return s.matches("[A-Za-z_\"][\\s\\S]*")
                 && !Arrays.asList(
-                                "SELECT", "WHERE", "AND", "OR", "IN", "VALUES", "NOT", "THEN",
-                                "ELSE", "WHEN", "ON", "SET", "BY", "LIKE")
+                                "SELECT",
+                                "WHERE",
+                                "AND",
+                                "OR",
+                                "IN",
+                                "VALUES",
+                                "NOT",
+                                "THEN",
+                                "ELSE",
+                                "WHEN",
+                                "ON",
+                                "SET",
+                                "BY",
+                                "LIKE",
+                                "BETWEEN",
+                                "CASE",
+                                "IS",
+                                "DISTINCT")
                         .contains(s.toUpperCase(Locale.ROOT));
     }
 
@@ -241,7 +307,7 @@ final class OracleRewrites {
     }
 
     /** One signed term to the right of ||, with any * and / that follow it. */
-    private static int rightEnd(List<String> c, int first) throws SQLException {
+    static int rightEnd(List<String> c, int first) throws SQLException {
         int i = signedEnd(c, first);
         while (i + 1 < c.size() && (c.get(i).equals("*") || c.get(i).equals("/"))) {
             i = signedEnd(c, i + 1);
@@ -254,7 +320,7 @@ final class OracleRewrites {
         return operandEnd(c, i);
     }
 
-    private static int operandStart(List<String> c, int last) throws SQLException {
+    static int operandStart(List<String> c, int last) throws SQLException {
         int i = last;
         if (is(c, i, "END")) {
             for (int depth = 0; i >= 0; i--) {

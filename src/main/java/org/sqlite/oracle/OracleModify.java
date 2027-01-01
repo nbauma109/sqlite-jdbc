@@ -74,7 +74,13 @@ final class OracleModify {
             return false;
         }
         int i = c.get(3).equals(".") ? 5 : 3;
-        return i < c.size() && up(c.get(i)).equals("MODIFY");
+        if (i >= c.size()) return false;
+        String verb = up(c.get(i));
+        // ADD (...) and DROP (...) are lists of columns
+        return verb.equals("MODIFY")
+                || (verb.equals("ADD") || verb.equals("DROP"))
+                        && i + 1 < c.size()
+                        && c.get(i + 1).equals("(");
     }
 
     static void run(Connection c, String sql) throws SQLException {
@@ -89,6 +95,10 @@ final class OracleModify {
         String table = plain(words.get(i));
         List<String> spec = words.subList(i + 2, words.size());
         if (spec.isEmpty()) throw fail();
+        if (!up(words.get(i + 1)).equals("MODIFY")) {
+            columnList(c, String.join("", words.subList(2, i + 1)), up(words.get(i + 1)), spec);
+            return;
+        }
 
         List<Column> changes = new ArrayList<>();
         if (spec.get(0).equals("(")) {
@@ -125,6 +135,36 @@ final class OracleModify {
         }
         if (create == null) throw new SQLException("ORA-00942: table or view does not exist");
         rebuild(c, schema, table, create, changes);
+    }
+
+    /** ADD (a INT, b INT) and DROP (a, b), one statement for each column. */
+    private static void columnList(Connection c, String table, String verb, List<String> spec)
+            throws SQLException {
+        if (!spec.get(spec.size() - 1).equals(")")) throw fail();
+        List<String> statements = new ArrayList<>();
+        for (List<String> part : split(spec.subList(1, spec.size() - 1))) {
+            if (part.isEmpty()
+                    || up(part.get(0)).matches("CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK")) {
+                throw OracleMode.unsupported("adding constraints with ALTER TABLE");
+            }
+            statements.add(
+                    OracleMode.translate(
+                            "ALTER TABLE "
+                                    + table
+                                    + " "
+                                    + verb
+                                    + " COLUMN "
+                                    + String.join(" ", part)));
+        }
+        execute(c, "SAVEPOINT ora_alter");
+        boolean done = false;
+        try {
+            for (String statement : statements) execute(c, statement);
+            done = true;
+        } finally {
+            if (!done) execute(c, "ROLLBACK TO ora_alter");
+            execute(c, "RELEASE ora_alter");
+        }
     }
 
     private static void rebuild(

@@ -428,6 +428,12 @@ It covers most of what the Oracle modes of H2 and HSQLDB add:
 - The `(+)` outer join operator in a `WHERE` clause, with the same rules as in H2: one outer joined
   table per predicate, no `OR`, no subquery in a predicate that uses `(+)`, no correlation column and no `LEFT`/`RIGHT`/`FULL`/`NATURAL` join
   in the same query block.
+- `DATE '...'`, `TIMESTAMP '...'` and single-field `INTERVAL` literals, and date arithmetic in days
+  (`d + 1`, `d2 - d1`). It is applied in queries and data changes, not in table definitions.
+- `TRUNCATE TABLE`, `ALTER TABLE ... ADD (...)` / `DROP (...)`, read-only synonyms (as views) and
+  `COMMENT ON` (accepted, not stored).
+- `STDDEV`, `VARIANCE` and their `_SAMP` / `_POP` forms (not as window functions), `RATIO_TO_REPORT`,
+  `LENGTHB`, `TO_CLOB`.
 - `ALTER TABLE t MODIFY` to change the type, length, default or `NOT NULL` of one or more columns.
   The table is rebuilt, keeping rows, indexes and triggers. As in Oracle, a column must be empty to
   change its type family. Use `execute` or `executeUpdate`, not `prepareStatement`.

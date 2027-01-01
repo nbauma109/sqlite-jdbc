@@ -8,6 +8,7 @@ import java.io.Reader;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -22,6 +23,19 @@ public final class OracleMode {
         register(c);
         OracleExtras.register(c);
         OracleMore.register(c);
+        OracleDates.register(c);
+        OracleStatistics.register(c);
+        add(c, "TO_CLOB", 1, 1, a -> a[0] == null ? null : a[0].toString());
+        add(
+                c,
+                "LENGTHB",
+                1,
+                1,
+                a -> {
+                    if (a[0] == null) return null;
+                    if (a[0] instanceof byte[]) return (long) ((byte[]) a[0]).length;
+                    return (long) a[0].toString().getBytes(StandardCharsets.UTF_8).length;
+                });
         try (Statement s = c.createStatement()) {
             s.execute("CREATE TEMP VIEW IF NOT EXISTS dual AS SELECT 'X' AS dummy");
         }

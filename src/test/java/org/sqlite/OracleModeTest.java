@@ -569,6 +569,52 @@ public class OracleModeTest {
         }
     }
 
+    @Test
+    public void datesAndOtherOracleSyntax() throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite::memory:?oracle_mode=true");
+                Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE f(d DATE, n INT)");
+            s.execute("INSERT INTO f VALUES (DATE '2027-01-15', 5)");
+            row(
+                    c,
+                    "SELECT d, d + 1, d - 1, 1 + d, d + n - 2, d - DATE '2027-01-01', d + 0.5 FROM"
+                            + " f",
+                    "2027-01-15 00:00:00|2027-01-16 00:00:00|2027-01-14 00:00:00|"
+                            + "2027-01-16 00:00:00|2027-01-18 00:00:00|14|2027-01-15 12:00:00");
+            row(
+                    c,
+                    "SELECT d + INTERVAL '1' MONTH, d - INTERVAL '1' YEAR, d + INTERVAL '2' HOUR"
+                            + " FROM f",
+                    "2027-02-15 00:00:00|2026-01-15 00:00:00|2027-01-15 02:00:00");
+            row(c, "SELECT TIMESTAMP '2027-01-01 10:00:00' FROM dual", "2027-01-01 10:00:00");
+            // ordinary arithmetic keeps its meaning
+            row(
+                    c,
+                    "SELECT 2 + 3 * 4 - 1, -2 - -3, 10 - 2 - 3, 1 + 2.5, n + NULL, 'a' || n + 1,"
+                            + " (n + 1) * 2, CASE WHEN n - 5 = 0 THEN -1 ELSE n + 1 END FROM f",
+                    "13|1|5|3.5|null|a6|12|-1");
+            eq(c, "SELECT n FROM f WHERE n BETWEEN -1 AND n + 1 AND d > DATE '2027-01-01'", "5");
+
+            s.execute("CREATE TABLE u(a INT)");
+            s.execute("ALTER TABLE u ADD (b VARCHAR2(2), x INT DEFAULT 1)");
+            s.execute("INSERT INTO u(a, b) VALUES (1, 'ab')");
+            fails(c, "INSERT INTO u(a, b) VALUES (1, 'abc')");
+            s.execute("ALTER TABLE u DROP (b, x)");
+            s.execute("INSERT INTO u VALUES (3)");
+            row(
+                    c,
+                    "SELECT STDDEV(a), VARIANCE(a), VAR_POP(a), LENGTHB('é') FROM u",
+                    "1.4142135623730952|2.0|1.0|2");
+            eq(c, "SELECT RATIO_TO_REPORT(a) OVER () FROM u ORDER BY a", "0.25,0.75");
+            s.execute("COMMENT ON TABLE u IS 'x'");
+            s.execute("CREATE SYNONYM s2 FOR u");
+            eq(c, "SELECT COUNT(*) FROM s2", "2");
+            s.execute("DROP SYNONYM s2");
+            s.execute("TRUNCATE TABLE u");
+            eq(c, "SELECT COUNT(*) FROM u", "0");
+        }
+    }
+
     static void fails(Connection c, String sql) {
         try (Statement s = c.createStatement()) {
             s.execute(sql);
