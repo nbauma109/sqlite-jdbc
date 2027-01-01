@@ -241,6 +241,11 @@ public final class OracleMode {
 
     static void add(Connection c, String name, int minArgs, int maxArgs, Body body)
             throws SQLException {
+        add(c, name, minArgs, maxArgs, 0, body);
+    }
+
+    static void add(Connection c, String name, int minArgs, int maxArgs, int flags, Body body)
+            throws SQLException {
         Function.create(
                 c,
                 name,
@@ -271,7 +276,8 @@ public final class OracleMode {
                         else if (v.toString().isEmpty()) result(); // Oracle: '' is NULL
                         else result(v.toString());
                     }
-                });
+                },
+                flags);
     }
 
     private static void register(Connection c) throws SQLException {

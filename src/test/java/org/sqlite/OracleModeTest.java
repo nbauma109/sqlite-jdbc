@@ -595,6 +595,13 @@ public class OracleModeTest {
                     "13|1|5|3.5|null|a6|12|-1");
             eq(c, "SELECT n FROM f WHERE n BETWEEN -1 AND n + 1 AND d > DATE '2027-01-01'", "5");
 
+            s.execute("CREATE TABLE ix(id INTEGER PRIMARY KEY)");
+            try (ResultSet plan =
+                    s.executeQuery("EXPLAIN QUERY PLAN SELECT * FROM ix WHERE id = 5 - 1")) {
+                check(plan.next(), "plan");
+                check(plan.getString("detail").startsWith("SEARCH"), plan.getString("detail"));
+            }
+
             s.execute("CREATE TABLE u(a INT)");
             s.execute("ALTER TABLE u ADD (b VARCHAR2(2), x INT DEFAULT 1)");
             s.execute("INSERT INTO u(a, b) VALUES (1, 'ab')");

@@ -1,5 +1,7 @@
 package org.sqlite.oracle;
 
+import org.sqlite.Function;
+
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -160,8 +162,10 @@ final class OracleDates {
     }
 
     static void register(Connection c) throws SQLException {
-        OracleMode.add(c, "ora_add", 2, 2, a -> add(a[0], a[1]));
-        OracleMode.add(c, "ora_sub", 2, 2, a -> subtract(a[0], a[1]));
+        // deterministic, so that SQLite can still use an index for "id = ? + 1"
+        int flags = Function.FLAG_DETERMINISTIC;
+        OracleMode.add(c, "ora_add", 2, 2, flags, a -> add(a[0], a[1]));
+        OracleMode.add(c, "ora_sub", 2, 2, flags, a -> subtract(a[0], a[1]));
         OracleMode.add(
                 c,
                 "ora_months",
