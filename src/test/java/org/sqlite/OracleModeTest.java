@@ -110,6 +110,10 @@ public class OracleModeTest {
                     check(e.getMessage().contains("CHECK constraint"), e.getMessage());
                 }
             }
+            try (Statement s = c.createStatement()) {
+                s.execute("CREATE TABLE kw(cast VARCHAR2(5), \"my col\" VARCHAR2(5))");
+                s.execute("INSERT INTO kw VALUES ('a', 'b')");
+            }
             refused(c, "SELECT * FROM emp CONNECT BY PRIOR id = boss");
             try (Statement s = c.createStatement()) {
                 s.execute("CREATE SEQUENCE seq START WITH 10 INCREMENT BY 5 NOCACHE");

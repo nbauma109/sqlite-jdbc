@@ -180,6 +180,7 @@ final class OracleRewrites {
                 boolean chars = is(c, i, "NVARCHAR2") || is(c, i + 3, "CHAR");
                 if (is(c, i + 3, "CHAR") || is(c, i + 3, "BYTE")) c.remove(i + 3);
                 String column = c.get(i - 1);
+                if (!column.startsWith("\"")) column = "\"" + column + "\""; // may be a keyword
                 String value = chars ? column : "CAST ( " + column + " AS BLOB )";
                 c.add(i + 4, "CHECK ( length ( " + value + " ) <= " + c.get(i + 2) + " )");
             }
