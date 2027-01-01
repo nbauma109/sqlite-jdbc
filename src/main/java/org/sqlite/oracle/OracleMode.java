@@ -79,7 +79,11 @@ public final class OracleMode {
                             && (name.startsWith("prepare")
                                     || name.startsWith("execute")
                                     || name.equals("addBatch"))) {
-                        args[0] = translate((String) args[0]);
+                        Connection raw =
+                                target instanceof Connection
+                                        ? (Connection) target
+                                        : ((Statement) target).getConnection();
+                        args[0] = translate((String) args[0], raw);
                     }
                     // Oracle treats an empty string as NULL, whichever setter is used
                     if (args != null && args.length >= 2) {
@@ -140,7 +144,12 @@ public final class OracleMode {
                     Pattern.DOTALL);
 
     static String translate(String sql) throws SQLException {
-        return rewriteCore(OracleRewrites.apply(sql));
+        return translate(sql, null);
+    }
+
+    /** The connection, if any, is used to find the tables of unqualified columns. */
+    static String translate(String sql, Connection c) throws SQLException {
+        return rewriteCore(OracleRewrites.apply(sql, c));
     }
 
     static List<String> tokens(String sql) {
@@ -163,7 +172,7 @@ public final class OracleMode {
             String next =
                     i + 1 < code.size() ? out.get(code.get(i + 1)).toUpperCase(Locale.ROOT) : "";
             if (word.startsWith("(") && word.contains("+"))
-                throw unsupported("(+) outer join, use LEFT JOIN");
+                throw unsupported("(+) in this position");
             if (word.equals("SYSDATE")) {
                 out.set(p, "(datetime('now','localtime'))");
             } else if (word.equals("SYSTIMESTAMP")) {

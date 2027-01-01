@@ -1,12 +1,13 @@
 package org.sqlite.oracle;
 
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.*;
 
 /** Token-level rewrites of Oracle syntax, applied before the core translation. */
 final class OracleRewrites {
 
-    static String apply(String sql) throws SQLException {
+    static String apply(String sql, Connection connection) throws SQLException {
         List<String> t = new ArrayList<>(OracleMode.tokens(sql));
         t.removeIf(x -> x.startsWith("--") || x.startsWith("/*") && !x.startsWith("/*+"));
         t.replaceAll(x -> x.trim().isEmpty() ? " " : x.equals("''") ? "NULL" : x);
@@ -17,6 +18,7 @@ final class OracleRewrites {
         if (is(c, 0, "DROP") && is(c, 1, "SEQUENCE")) {
             return "DELETE FROM oracle_sequences WHERE name = '" + sequenceName(c, 2) + "'";
         }
+        OracleOuterJoins.apply(c, connection);
         sequences(c);
         sysdateArithmetic(c);
         extract(c);

@@ -18,6 +18,18 @@ public class OracleModeTest {
         }
     }
 
+    static void row(Connection c, String sql, String expected) throws SQLException {
+        try (Statement s = c.createStatement();
+                ResultSet r = s.executeQuery(sql)) {
+            check(r.next(), "no row: " + sql);
+            StringBuilder b = new StringBuilder(String.valueOf(r.getString(1)));
+            for (int i = 2; i <= r.getMetaData().getColumnCount(); i++) {
+                b.append('|').append(r.getString(i));
+            }
+            check(b.toString().equals(expected), sql + " -> " + b);
+        }
+    }
+
     static void refused(Connection c, String sql) {
         try (Statement s = c.createStatement()) {
             s.execute(sql);
@@ -72,7 +84,6 @@ public class OracleModeTest {
             }
             refused(c, "SELECT id FROM emp WHERE ROWNUM <= 2 ORDER BY name");
             refused(c, "SELECT COUNT(*) FROM emp WHERE ROWNUM <= 2");
-            refused(c, "SELECT * FROM emp e, emp b WHERE e.boss = b.id(+)");
             eq(c, "SELECT ADD_MONTHS('2027-01-15', '2') FROM dual", "2027-03-15 00:00:00");
             refused(c, "DROP SEQUENCE \"a' OR '1'='1\"");
             refused(c, "CREATE SEQUENCE bad START WITH abc");
@@ -349,7 +360,7 @@ public class OracleModeTest {
             eq(
                     c,
                     "SELECT MEDIAN(x) FROM (SELECT 1 AS x UNION ALL SELECT 9e999 UNION ALL SELECT"
-                        + " 2)",
+                            + " 2)",
                     "2");
             eq(c, "SELECT MEDIAN(x) FROM (SELECT -9e999 AS x UNION ALL SELECT -9e999)", "-Inf");
             fails(c, "SELECT TO_DATE('2027 000', 'YYYY DDD') FROM dual");
@@ -360,6 +371,85 @@ public class OracleModeTest {
                     "2027-03-05 00:00:00");
             fails(c, "SELECT TO_TIMESTAMP('2027-01-01 .25', 'YYYY-MM-DD .FF1') FROM dual");
             refused(c, "ALTER TABLE t ENABLE NOVALIDATE CONSTRAINT x");
+        }
+    }
+
+    @Test
+    public void outerJoinOperator() throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite::memory:?oracle_mode=true");
+                Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE dept(id INT PRIMARY KEY, name VARCHAR(20))");
+            s.execute("CREATE TABLE emp(id INT, name VARCHAR(20), dept_id INT)");
+            s.execute("CREATE TABLE phone(emp_id INT, num VARCHAR(20))");
+            s.execute("INSERT INTO dept VALUES (1, 'IT'), (2, 'HR')");
+            s.execute("INSERT INTO emp VALUES (10, 'Ann', 1), (11, 'Bob', NULL)");
+            s.execute("INSERT INTO phone VALUES (10, '123')");
+            String from = "SELECT d.name || ':' || e.name FROM dept d, emp e WHERE ";
+            eq(c, from + "d.id = e.dept_id(+) ORDER BY d.id", "IT:Ann,HR:");
+            eq(c, from + "d.id = dept_id (+) ORDER BY d.id", "IT:Ann,HR:");
+            eq(c, from + "(d.id = e.dept_id(+) AND e.name(+) = 'Zed') ORDER BY d.id", "IT:,HR:");
+            eq(c, from + "d.id = e.dept_id(+) AND e.id IS NULL", "HR:");
+            row(
+                    c,
+                    "SELECT * FROM emp e, dept d WHERE d.id(+) = e.dept_id AND e.id = 11",
+                    "11|Bob|null|null|null");
+            // the optional table listed first keeps its column position
+            row(
+                    c,
+                    "SELECT * FROM emp e, dept d WHERE e.dept_id(+) = d.id AND d.id = 2",
+                    "null|null|null|2|HR");
+            eq(c, "SELECT name FROM emp e WHERE e.id(+) = 10", "Ann");
+            eq(
+                    c,
+                    "SELECT d.name || ':' || p.num FROM phone p, emp e, dept d"
+                            + " WHERE p.emp_id(+) = e.id AND e.dept_id(+) = d.id ORDER BY d.id",
+                    "IT:123,HR:");
+            eq(
+                    c,
+                    "SELECT (SELECT COUNT(*) FROM emp e, phone p WHERE e.id = p.emp_id(+)"
+                            + " AND e.dept_id = d.id) FROM dept d ORDER BY d.id",
+                    "1,0");
+            eq(
+                    c,
+                    "SELECT p.num FROM dept d INNER JOIN emp e ON e.dept_id = d.id, phone p"
+                            + " WHERE p.emp_id(+) = e.id",
+                    "123");
+            eq(
+                    c,
+                    "SELECT d.name || COUNT(e.id) FROM (SELECT id, name FROM dept) d, emp e"
+                            + " WHERE d.id = e.dept_id(+) AND d.id BETWEEN 1 AND 2"
+                            + " GROUP BY d.name ORDER BY 1",
+                    "HR0,IT1");
+            s.execute(
+                    "CREATE VIEW v AS SELECT d.name dname, e.name ename FROM dept d, emp e"
+                            + " WHERE d.id = e.dept_id(+)");
+            eq(c, "SELECT dname || ename FROM v ORDER BY dname", "HR,ITAnn");
+            // parameters keep their positions when predicates move
+            try (PreparedStatement p =
+                    c.prepareStatement(from + "d.id > ? AND d.id = e.dept_id(+) AND e.id(+) = ?")) {
+                p.setInt(1, 0);
+                p.setInt(2, 10);
+                try (ResultSet r = p.executeQuery()) {
+                    int rows = 0;
+                    while (r.next()) rows++;
+                    check(rows == 2, "rows with parameters: " + rows);
+                }
+            }
+            eq(
+                    c,
+                    from + "d.id = e.dept_id(+) AND e.name(+) || 'x' = 'Annx' AND ROWNUM <= 5",
+                    "IT:Ann,HR:");
+            refused(c, from + "d.id = e.dept_id(+) OR e.id = 1");
+            refused(c, from + "d.id(+) = e.dept_id(+)");
+            refused(c, from + "d.id = e.dept_id(+) AND e.id = d.id(+)");
+            refused(c, from + "d.id = e.dept_id(+) AND e.id(+) IN (SELECT 1 FROM dual)");
+            fails(c, "SELECT * FROM dept d, emp e WHERE id = e.dept_id(+)");
+            refused(c, "SELECT e.name(+) FROM emp e");
+            refused(
+                    c,
+                    "SELECT * FROM dept d, emp e LEFT JOIN phone p ON p.emp_id = e.id"
+                            + " WHERE d.id = e.dept_id(+)");
+            refused(c, "SELECT (SELECT COUNT(*) FROM emp e WHERE e.dept_id(+) = d.id) FROM dept d");
         }
     }
 

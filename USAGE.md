@@ -424,6 +424,9 @@ It covers most of what the Oracle modes of H2 and HSQLDB add:
 - `ROWNUM` as a select-list column or a "first n rows" condition (`<`, `<=`, `= 1`), `FETCH FIRST`.
 - `MERGE` with `UPDATE` and `INSERT` branches, each with an optional `WHERE`. It runs as separate
   statements inside a savepoint. Use `prepareStatement`, `execute` or `executeUpdate`.
+- The `(+)` outer join operator in a `WHERE` clause, with the same rules as in H2: one outer joined
+  table per condition, no `OR`, no subquery, no correlation column and no `LEFT`/`RIGHT`/`FULL`/`NATURAL` join
+  in the same query block.
 - Sequences with `NEXTVAL`/`CURRVAL`, also as column defaults (kept in an `oracle_sequences` table).
 - `VARCHAR2(n)` limits, `LONG`, `LONG RAW`, `ENABLE`/`DISABLE` after `NOT NULL`.
 - Date format models (`YYYY`, `YY`, `MM`, `MON`, `MONTH`, `DD`, `DDD`, `DY`, `DAY`, `HH24`, `HH12`, `MI`,
@@ -439,5 +442,5 @@ Functions: `ADD_MONTHS`, `ASCII`, `ASCIISTR`, `BITAND`, `CHR`, `CONCAT`, `DBTIME
 Unlike in Oracle, a rollback also rewinds sequences, so `NEXTVAL` can return the same value again.
 
 Not supported: `ALTER TABLE ... MODIFY`, `DELETE` inside `MERGE`, interval types and `NUMTODSINTERVAL` /
-`NUMTOYMINTERVAL`, `(+)` joins, `CONNECT BY`, PL/SQL, `SQLiteDataSource`.
+`NUMTOYMINTERVAL`, `CONNECT BY`, PL/SQL, `SQLiteDataSource`.
 Integer division still behaves as in SQLite.
