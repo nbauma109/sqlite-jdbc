@@ -17,6 +17,8 @@ final class OracleRewrites {
         List<String> c = new ArrayList<>(t);
         c.removeIf(" "::equals);
         if (c.isEmpty()) return sql;
+        mainSequences(c);
+        if (is(c, 0, "ALTER") && is(c, 1, "SEQUENCE")) return alterSequence(c, connection);
         if (is(c, 0, "CREATE") && is(c, 1, "SEQUENCE")) return createSequence(c);
         if (is(c, 0, "DROP") && is(c, 1, "SEQUENCE")) {
             return "DELETE FROM oracle_sequences WHERE name = '" + sequenceName(c, 2) + "'";
@@ -177,7 +179,10 @@ final class OracleRewrites {
             } else if (is(c, i, "INCREMENT") && is(c, i + 1, "BY")) {
                 step = number(c, i + 2);
                 i += c.get(i + 2).equals("-") ? 4 : 3;
-            } else if (is(c, i, "NOCACHE") || is(c, i, "NOCYCLE") || is(c, i, "NOORDER")) i++;
+            } else if (is(c, i, "NOCACHE")
+                    || is(c, i, "NOCYCLE")
+                    || is(c, i, "NOORDER")
+                    || is(c, i, "ORDER")) i++;
             else if (is(c, i, "CACHE")) i += 2;
             else throw OracleMode.unsupported("sequence option " + c.get(i));
         }
@@ -188,6 +193,51 @@ final class OracleRewrites {
                 + ", "
                 + step
                 + ")";
+    }
+
+    /** Sequences live in the main database, so its name may qualify them. */
+    private static void mainSequences(List<String> c) {
+        for (int i = 1; i + 2 < c.size(); i++) {
+            boolean named = is(c, i - 1, "SEQUENCE") || is(c, i - 1, "EXISTS");
+            boolean used = i + 4 < c.size() && (is(c, i + 4, "NEXTVAL") || is(c, i + 4, "CURRVAL"));
+            if (is(c, i, "main") && c.get(i + 1).equals(".") && (named || used)) {
+                c.subList(i, i + 2).clear();
+            }
+        }
+    }
+
+    /** ALTER SEQUENCE [IF EXISTS] name [RESTART WITH n] [INCREMENT BY n] */
+    private static String alterSequence(List<String> c, Connection connection) throws SQLException {
+        boolean ifExists = is(c, 2, "IF") && is(c, 3, "EXISTS");
+        int i = ifExists ? 4 : 2;
+        String name = sequenceName(c, i++);
+        List<String> set = new ArrayList<>();
+        while (i < c.size() && !c.get(i).equals(";")) {
+            String column;
+            if (is(c, i, "RESTART") && is(c, i + 1, "WITH")) column = "next_value = ";
+            else if (is(c, i, "INCREMENT") && is(c, i + 1, "BY")) column = "step = ";
+            else if (is(c, i, "NOCACHE") || is(c, i, "NOCYCLE") || is(c, i, "NOORDER")) {
+                i++;
+                continue;
+            } else throw OracleMode.unsupported("sequence option " + c.get(i));
+            set.add(column + number(c, i + 2));
+            i += c.get(i + 2).equals("-") ? 4 : 3;
+        }
+        if (set.isEmpty()) throw OracleMode.unsupported("this ALTER SEQUENCE");
+        if (!ifExists && connection != null) {
+            try (PreparedStatement p =
+                    connection.prepareStatement("SELECT 1 FROM oracle_sequences WHERE name = ?")) {
+                p.setString(1, name);
+                try (ResultSet r = p.executeQuery()) {
+                    if (!r.next()) throw new SQLException("ORA-02289: sequence does not exist");
+                }
+            }
+        }
+        return "UPDATE oracle_sequences SET "
+                + String.join(", ", set)
+                + " WHERE name = '"
+                + name
+                + "'";
     }
 
     private static long number(List<String> c, int i) throws SQLException {
@@ -288,7 +338,10 @@ final class OracleRewrites {
     /** SQLite ignores VARCHAR2(20), so add a CHECK constraint that enforces it. */
     private static void lengthChecks(List<String> c) {
         for (int i = 1; i + 3 < c.size(); i++) {
-            if ((is(c, i, "VARCHAR2") || is(c, i, "NVARCHAR2") || is(c, i, "CHAR"))
+            if ((is(c, i, "VARCHAR2")
+                            || is(c, i, "NVARCHAR2")
+                            || is(c, i, "CHAR")
+                            || is(c, i, "VARCHAR"))
                     && c.get(i + 1).equals("(")
                     && !is(c, i - 1, "AS")) {
                 boolean chars = is(c, i, "NVARCHAR2") || is(c, i + 3, "CHAR");

@@ -618,7 +618,7 @@ public class OracleModeTest {
             eq(
                     c,
                     "SELECT ROUND(STDDEV_POP(x) / 1e308, 6) FROM (SELECT 1e308 x UNION ALL SELECT"
-                        + " -1e308)",
+                            + " -1e308)",
                     "1.0");
             fails(c, "SELECT STDDEV('abc') FROM dual");
             fails(c, "SELECT DATE '2027-01-01' + DATE '2027-01-01' FROM dual");
@@ -630,13 +630,26 @@ public class OracleModeTest {
             eq(
                     c,
                     "SELECT TIMESTAMP '2027-01-01 10:00:00 +02:00' - TIMESTAMP '2027-01-01 08:00:00"
-                        + " +00:00' FROM dual",
+                            + " +00:00' FROM dual",
                     "0");
             s.execute("CREATE TABLE h#1(x INT)");
             s.execute("TRUNCATE TABLE h#1");
             s.execute("CREATE TABLE tg(x INT)");
             s.execute("CREATE TRIGGER tg_d AFTER DELETE ON tg BEGIN SELECT 1; END");
             refused(c, "TRUNCATE TABLE tg");
+            row(c, "SELECT replace('a b', ' ', ''), replace('a b', ' ', NULL) FROM dual", "ab|ab");
+            s.execute("CREATE SEQUENCE main.sq ORDER");
+            eq(c, "SELECT main.sq.nextval FROM dual", "1");
+            s.execute("ALTER SEQUENCE sq RESTART WITH 10 INCREMENT BY 5");
+            eq(c, "SELECT sq.nextval FROM dual", "10");
+            eq(c, "SELECT sq.nextval FROM dual", "15");
+            s.execute("ALTER SEQUENCE IF EXISTS nope RESTART WITH 1");
+            fails(c, "ALTER SEQUENCE nope RESTART WITH 1");
+            s.execute("CREATE TABLE vc(a VARCHAR(1 CHAR), b VARCHAR(2 BYTE))");
+            s.execute("INSERT INTO vc VALUES ('é', 'é')");
+            fails(c, "INSERT INTO vc VALUES ('ab', 'a')");
+            s.execute("ALTER TABLE vc MODIFY COLUMN a VARCHAR(3)");
+            s.execute("INSERT INTO vc VALUES ('abc', 'a')");
             eq(c, "SELECT RATIO_TO_REPORT(a) OVER () FROM u ORDER BY a", "0.25,0.75");
             s.execute("COMMENT ON TABLE u IS 'x'");
             s.execute("CREATE SYNONYM s2 FOR u");

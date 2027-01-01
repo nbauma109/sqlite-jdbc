@@ -126,6 +126,19 @@ final class OracleMore {
                                                 ? (byte[]) a[0]
                                                 : a[0].toString()
                                                         .getBytes(StandardCharsets.UTF_8))));
+        // the built-in replace() returns NULL when the replacement is NULL
+        OracleMode.add(
+                c,
+                "replace",
+                3,
+                3,
+                org.sqlite.Function.FLAG_DETERMINISTIC,
+                a -> {
+                    if (a[0] == null) return null;
+                    String source = a[0].toString();
+                    if (a[1] == null) return source;
+                    return source.replace(a[1].toString(), a[2] == null ? "" : a[2].toString());
+                });
         add(
                 c,
                 "SYS_GUID",

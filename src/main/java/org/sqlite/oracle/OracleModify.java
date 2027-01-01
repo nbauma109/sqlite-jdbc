@@ -95,6 +95,10 @@ final class OracleModify {
         String table = plain(words.get(i));
         List<String> spec = words.subList(i + 2, words.size());
         if (spec.isEmpty()) throw fail();
+        if (up(words.get(i + 1)).equals("MODIFY") && up(spec.get(0)).equals("COLUMN")) {
+            spec = spec.subList(1, spec.size());
+            if (spec.isEmpty()) throw fail();
+        }
         if (!up(words.get(i + 1)).equals("MODIFY")) {
             columnList(c, String.join("", words.subList(2, i + 1)), up(words.get(i + 1)), spec);
             return;
@@ -393,7 +397,8 @@ final class OracleModify {
 
     /** Whether the clause is the CHECK which was added for the length of the old type. */
     private static boolean lengthCheck(List<String> clause, Column old) {
-        if (old.type.size() < 3 || !up(old.type.get(0)).matches("N?VARCHAR2|CHAR")) return false;
+        if (old.type.size() < 3 || !up(old.type.get(0)).matches("N?VARCHAR2|N?CHAR|VARCHAR"))
+            return false;
         String text = up(String.join("", clause)).replace("\"", "");
         String name = plain(old.name).toUpperCase(Locale.ROOT);
         String limit = ")<=" + old.type.get(2) + ")";

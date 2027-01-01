@@ -436,6 +436,8 @@ It covers most of what the Oracle modes of H2 and HSQLDB add:
 - Read-only synonyms (as views) and `COMMENT ON` (accepted, not stored).
 - `STDDEV`, `STDDEV_SAMP`, `STDDEV_POP`, `VARIANCE`, `VAR_SAMP`, `VAR_POP` (not as window functions),
   `RATIO_TO_REPORT` (without parameters), `LENGTHB`, `TO_CLOB`.
+- `ALTER SEQUENCE [IF EXISTS] s RESTART WITH n` / `INCREMENT BY n`, sequence names qualified with
+  `main`, and `VARCHAR(n CHAR)` / `VARCHAR(n BYTE)` with their length enforced.
 - `ALTER TABLE t MODIFY` to change the type, length, default or `NOT NULL` of one or more columns.
   The table is rebuilt, keeping rows, indexes and triggers. As in Oracle, a column must be empty to
   change its type family. Use `execute` or `executeUpdate`, not `prepareStatement`.
