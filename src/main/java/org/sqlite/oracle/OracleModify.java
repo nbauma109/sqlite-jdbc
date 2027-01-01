@@ -432,13 +432,13 @@ final class OracleModify {
         }
     }
 
-    private static void execute(Connection c, String sql) throws SQLException {
+    static void execute(Connection c, String sql) throws SQLException {
         try (Statement s = c.createStatement()) {
             s.execute(sql);
         }
     }
 
-    private static boolean exists(Connection c, String sql) throws SQLException {
+    static boolean exists(Connection c, String sql) throws SQLException {
         try (Statement s = c.createStatement();
                 ResultSet r = s.executeQuery(sql)) {
             return r.next();
@@ -452,7 +452,7 @@ final class OracleModify {
         }
     }
 
-    private static List<List<String>> split(List<String> words) {
+    static List<List<String>> split(List<String> words) {
         List<List<String>> parts = new ArrayList<>();
         int depth = 0, start = 0;
         for (int i = 0; i < words.size(); i++) {
@@ -467,21 +467,21 @@ final class OracleModify {
         return parts;
     }
 
-    private static List<String> words(String sql) {
+    static List<String> words(String sql) {
         List<String> c = OracleMode.tokens(sql);
         c.removeIf(x -> x.trim().isEmpty() || x.startsWith("--") || x.startsWith("/*"));
         return c;
     }
 
-    private static String up(String s) {
+    static String up(String s) {
         return s.toUpperCase(Locale.ROOT);
     }
 
-    private static String plain(String s) {
+    static String plain(String s) {
         return s.startsWith("\"") ? s.substring(1, s.length() - 1) : s;
     }
 
-    private static String quote(String name) {
+    static String quote(String name) {
         return '"' + name.replace("\"", "\"\"") + '"';
     }
 

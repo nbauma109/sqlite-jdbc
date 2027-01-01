@@ -645,6 +645,18 @@ public class OracleModeTest {
             eq(c, "SELECT sq.nextval FROM dual", "15");
             s.execute("ALTER SEQUENCE IF EXISTS nope RESTART WITH 1");
             fails(c, "ALTER SEQUENCE nope RESTART WITH 1");
+            s.execute("CREATE TABLE t2(c1 INT, c2 INT)");
+            s.execute("CREATE UNIQUE INDEX i2 ON t2(c1, c2)");
+            s.execute("INSERT INTO t2 VALUES (NULL, 1)");
+            fails(c, "INSERT INTO t2 VALUES (NULL, 1)");
+            s.execute("INSERT INTO t2 VALUES (NULL, NULL)");
+            s.execute("INSERT INTO t2 VALUES (NULL, NULL)");
+            s.execute("INSERT INTO t2 VALUES (1, NULL)");
+            fails(c, "INSERT INTO t2 VALUES (1, NULL)");
+            s.execute("DROP INDEX i2");
+            s.execute("INSERT INTO t2 VALUES (NULL, 1)");
+            fails(c, "CREATE UNIQUE INDEX i2 ON t2(c1, c2)");
+            eq(c, "SELECT count(*) FROM sqlite_master WHERE name LIKE 'i2%'", "0");
             s.execute("CREATE TABLE vc(a VARCHAR(1 CHAR), b VARCHAR(2 BYTE))");
             s.execute("INSERT INTO vc VALUES ('é', 'é')");
             fails(c, "INSERT INTO vc VALUES ('ab', 'a')");
