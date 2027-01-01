@@ -673,6 +673,7 @@ public class OracleModeTest {
             eq(c, "SELECT si.nextval FROM dual", "4");
             s.execute("CREATE UNIQUE INDEX \"i\"\"5\" ON t3(c2, c1)");
             s.execute("DROP INDEX \"i\"\"5\"");
+            eq(c, "SELECT count(*) FROM sqlite_master WHERE name LIKE 'i\"5%'", "0");
             s.execute("CREATE TABLE vc(a VARCHAR(1 CHAR), b VARCHAR(2 BYTE))");
             s.execute("INSERT INTO vc VALUES ('é', 'é')");
             fails(c, "INSERT INTO vc VALUES ('ab', 'a')");
