@@ -75,6 +75,8 @@ public class OracleModeTest {
             refused(c, "SELECT * FROM emp e, emp b WHERE e.boss = b.id(+)");
             eq(c, "SELECT ADD_MONTHS('2027-01-15', '2') FROM dual", "2027-03-15 00:00:00");
             refused(c, "DROP SEQUENCE \"a' OR '1'='1\"");
+            refused(c, "CREATE SEQUENCE bad START WITH abc");
+            refused(c, "CREATE SEQUENCE bad INCREMENT BY");
             refused(c, "SELECT * FROM emp CONNECT BY PRIOR id = boss");
             try (Statement s = c.createStatement()) {
                 s.execute("CREATE SEQUENCE seq START WITH 10 INCREMENT BY 5 NOCACHE");

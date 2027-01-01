@@ -76,8 +76,14 @@ final class OracleRewrites {
                 + ")";
     }
 
-    private static long number(List<String> c, int i) {
-        return c.get(i).equals("-") ? -Long.parseLong(c.get(i + 1)) : Long.parseLong(c.get(i));
+    private static long number(List<String> c, int i) throws SQLException {
+        boolean negative = i < c.size() && c.get(i).equals("-");
+        int digits = negative ? i + 1 : i;
+        if (digits >= c.size() || !c.get(digits).matches("\\d{1,18}")) {
+            throw OracleMode.unsupported("this sequence value");
+        }
+        long value = Long.parseLong(c.get(digits));
+        return negative ? -value : value;
     }
 
     private static void sequences(List<String> c) {
